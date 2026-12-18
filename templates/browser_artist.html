@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <!-- Artist Header with Photo and Name -->
+    <div class="artist-header">
+        <div id="artist-photo" class="artist-photo initials">
+            <!-- Photo or initials will be loaded by JavaScript -->
+        </div>
+        <div class="artist-name">{{ artist }}</div>
+    </div>
+
+    <!-- Years Ribbon -->
+    <div id="years-ribbon" class="ribbon years" style="display: none;">
+        <!-- Years will be loaded by JavaScript -->
+    </div>
+
+    <!-- Stats Ribbon -->
+    <div id="stats-ribbon" class="ribbon stats">
+        <div class="stat-item">
+            <span id="album-count">0</span> Albums
+        </div>
+        <span class="stat-separator">·</span>
+        <div class="stat-item">
+            <span id="track-count">0</span> Tracks
+        </div>
+        <span class="stat-separator">·</span>
+        <div class="stat-item">
+            <span id="play-count">0</span> Plays
+        </div>
+    </div>
+
+    <!-- Genre Ribbon -->
+    <div id="genre-ribbon" class="ribbon genres" style="display: none;">
+        <!-- Genre pills will be loaded by JavaScript -->
+    </div>
+
+    <!-- Edit Button -->
+    <div class="edit-button-container">
+        <a href="/browser/artist/edit/{{ artist }}" class="">Edit Artist</a>
+    </div>
+
+    <!-- Album List -->
+    <div id="browser-content" class="file-list">
+        <p>Loading albums...</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml } from '/static/app.js';
+
+    const container = document.getElementById('browser-content');
+    const artistPhoto = document.getElementById('artist-photo');
+    const statsRibbon = document.getElementById('stats-ribbon');
+    const genreRibbon = document.getElementById('genre-ribbon');
+    const yearsRibbon = document.getElementById('years-ribbon');
+    const albumCount = document.getElementById('album-count');
+    const trackCount = document.getElementById('track-count');
+    const playCount = document.getElementById('play-count');
+
+    async function loadArtistInfo() {
+        try {
+            // Load Navidrome artist info
+            const navidromeData = await fetchJSON(`/api/navidrome/artist/${encodeURIComponent('{{ artist }}')}/info`);
+            
+            // Update artist photo
+            if (navidromeData.success && navidromeData.photo_url) {
+                artistPhoto.className = 'artist-photo';
+                artistPhoto.innerHTML = `<img src="${navidromeData.photo_url}" alt="${escapeHtml(navidromeData.artist)}">`;
+            } else {
+                // Show initials as fallback
+                artistPhoto.className = 'artist-photo initials';
+                artistPhoto.textContent = navidromeData.initials || '??';
+            }
+            
+            // Update stats ribbon
+            if (navidromeData.success) {
+                albumCount.textContent = navidromeData.albumCount || 0;
+                trackCount.textContent = navidromeData.songCount || 0;
+                playCount.textContent = navidromeData.playCount || 0;
+            }
+            
+        } catch (e) {
+            console.error('Failed to load Navidrome artist info:', e);
+            // Fallback to initials
+            artistPhoto.className = 'artist-photo initials';
+            artistPhoto.textContent = '{{ artist }}'.substring(0, 2).toUpperCase() || '??';
+        }
+    }
+
+    async function loadArtistSummary() {
+        try {
+            const data = await fetchJSON(`/api/artist/${encodeURIComponent('{{ artist }}')}/summary`);
+            if (!data.success) return;
+            
+            // Update genre ribbon
+            if (data.genres && data.genres.length > 0) {
+                genreRibbon.style.display = 'flex';
+                genreRibbon.innerHTML = '';
+                data.genres.forEach(genre => {
+                    const encoded = encodeURIComponent(genre);
+                    const pill = document.createElement('a');
+                    pill.href = `/genre/edit/${encoded}`;
+                    pill.className = 'genre-pill';
+                    pill.textContent = escapeHtml(genre);
+                    genreRibbon.appendChild(pill);
+                });
+            }
+            
+            // Update years ribbon
+            if (data.years_ribbon) {
+                yearsRibbon.style.display = 'flex';
+                yearsRibbon.textContent = data.years_ribbon;
+            }
+            
+        } catch (e) {
+            console.error('Failed to load artist summary:', e);
+        }
+    }
+
+    async function loadAlbums() {
+        try {
+            const data = await fetchJSON(`/api/browse?path=${encodeURIComponent('{{ artist }}')}`);
+            container.innerHTML = '';
+            for (const item of data.items) {
+                if (item.type === 'directory') {
+                    const div = document.createElement('div');
+                    div.className = 'file-item directory';
+                    div.setAttribute('role', 'button');
+                    div.setAttribute('tabindex', '0');
+                    div.innerHTML = escapeHtml(item.name);
+                    div.addEventListener('click', () => {
+                        window.location.href = `/browser/album/${encodeURIComponent('{{ artist }}')}/${encodeURIComponent(item.name)}`;
+                    });
+                    div.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            div.click();
+                        }
+                    });
+                    container.appendChild(div);
+                }
+            }
+        } catch (e) {
+            container.innerHTML = '<p>Error loading albums</p>';
+            console.error(e);
+        }
+    }
+
+    // Load all data
+    async function loadAllData() {
+        await Promise.all([
+            loadArtistInfo(),
+            loadArtistSummary(),
+            loadAlbums()
+        ]);
+    }
+
+    loadAllData();
+</script>
+{% endblock %}

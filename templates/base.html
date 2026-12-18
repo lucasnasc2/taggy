@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Taggy</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+</head>
+<body>
+    <nav class="navbar" aria-label="Main navigation">
+        <div class="nav-container">
+            <div class="nav-logo">
+                <a href="/" class="nav-brand" aria-label="Taggy home">
+                    <img src="{{ url_for('static', filename='logo.png') }}" alt="Taggy Logo" height="30">
+                    <span class="logo-text">Taggy</span>
+                </a>
+            </div>
+    <div class="nav-buttons">
+        <a href="/manual" class="nav-button">Manual Tags</a>
+        <a href="/browser/" class="nav-button">Browser</a>
+        <a href="/genres" class="nav-button">Genres</a>
+        <a href="/moods" class="nav-button">Moods</a>
+        <a href="/stats" class="nav-button">Stats</a>
+    </div>
+        </div>
+    </nav>
+
+    <main class="container" id="main-content">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+        <div class="footer-content">
+            <p>&copy; 2026 Taggy | Made with care for your music library</p>
+            <p>Powered by MusicBrainz & Last.fm</p>
+        </div>
+    </footer>
+
+    <!-- Core module -->
+    <script type="module" src="{{ url_for('static', filename='app.js') }}"></script>
+    {% block scripts %}{% endblock %}
+    
+    <!-- Floating Now Playing Container -->
+    <div id="now-playing-floating-container" class="now-playing-floating-container hidden">
+        <div class="now-playing-floating-header">
+            <h3>Now Playing</h3>
+            <button id="now-playing-close" class="now-playing-close-btn" aria-label="Close now playing">×</button>
+        </div>
+        <div id="now-playing-floating-content">
+            <p id="now-playing-floating-loading">Loading...</p>
+            <div id="now-playing-floating-list" class="now-playing-list hidden"></div>
+            <p id="now-playing-no-activity" class="now-playing-empty hidden">No active listeners</p>
+        </div>
+    </div>
+    
+    <!-- Spacer to prevent footer overlap -->
+    <div id="now-playing-spacer" class="now-playing-spacer"></div>
+</body>
+</html>

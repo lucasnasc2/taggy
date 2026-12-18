@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <h2>Search Genres</h2>
+    
+    <div class="search-bar flex gap-2">
+        <form action="/genres/search" method="get" class="flex gap-2 w-full">
+            <input type="text" name="q" id="search-input" placeholder="Type to filter genres..." value="{{ query }}" class="form-input flex-1">
+            <button type="submit" class="button">Search</button>
+            <a href="/genres" class="button secondary">← Back</a>
+        </form>
+    </div>
+
+    <div id="stats-container">
+        <p>Loading genres...</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml } from '/static/app.js';
+
+    let allGenres = [];
+    let filteredGenres = [];
+
+    async function loadGenres() {
+        const container = document.getElementById('stats-container');
+        try {
+            const statsData = await fetchJSON('/api/genre_stats');
+            const genreCounts = statsData.genre_counts;
+            const notInMaster = statsData.genres_not_in_master || {};
+
+            allGenres = [];
+            for (const [name, count] of Object.entries(genreCounts)) {
+                const inMaster = !(name in notInMaster);
+                allGenres.push({ name, count, inMaster });
+            }
+            allGenres.sort((a, b) => a.name.localeCompare(b.name));
+
+            const urlParams = new URLSearchParams(window.location.search);
+            const initialQuery = urlParams.get('q') || '';
+            document.getElementById('search-input').value = initialQuery;
+            filterGenres(initialQuery);
+        } catch (e) {
+            container.innerHTML = `<p>Error loading genres: ${escapeHtml(e.message)}</p>`;
+        }
+    }
+
+    function filterGenres(searchTerm) {
+        const term = searchTerm.trim().toLowerCase();
+        filteredGenres = term ? allGenres.filter(g => g.name.toLowerCase().includes(term)) : [...allGenres];
+        renderResults();
+    }
+
+    function renderResults() {
+        const container = document.getElementById('stats-container');
+        if (filteredGenres.length === 0) {
+            container.innerHTML = '<p>No matching genres found.</p>';
+            return;
+        }
+
+        let html = `<div class="genre-pill-container" id="genre-list">`;
+        for (const g of filteredGenres) {
+            const extraClass = g.inMaster ? 'master-genre' : 'nonmaster-genre';
+            const prefix = g.inMaster ? '' : '<span style="margin-right: 5px;">+</span>';
+            html += `
+                <div class="genre-pill ${extraClass}" data-genre="${escapeHtml(g.name)}" data-in-master="${g.inMaster}" data-count="${g.count}" style="cursor: pointer;">
+                    ${prefix}${escapeHtml(g.name)} <span class="pill-count">${g.count}</span>
+                </div>
+            `;
+        }
+        html += `</div>`;
+        container.innerHTML = html;
+
+        document.querySelectorAll('#genre-list .genre-pill').forEach(pill => {
+            pill.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                const genre = pill.dataset.genre;
+                const inMaster = pill.dataset.inMaster === 'true';
+                if (inMaster) {
+                    window.location.href = `/genre/edit/${encodeURIComponent(genre)}`;
+                } else {
+                    const confirmed = confirm(`Add "${genre}" to the master genre list?`);
+                    if (!confirmed) return;
+                    try {
+                        await fetchJSON('/api/genre/add_to_list', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ genre })
+                        });
+                        await loadGenres();
+                        filterGenres(document.getElementById('search-input').value);
+                    } catch (err) {
+                        alert('Failed to add genre: ' + err.message);
+                    }
+                }
+            });
+        });
+    }
+
+    const searchInput = document.getElementById('search-input');
+    searchInput.addEventListener('input', (e) => {
+        filterGenres(e.target.value);
+        const newUrl = new URL(window.location.href);
+        newUrl.searchParams.set('q', e.target.value);
+        window.history.pushState({}, '', newUrl);
+    });
+
+    loadGenres();
+</script>
+{% endblock %}

@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <h2>Artists</h2>
+    <div class="search-bar flex gap-2">
+        <form action="/browser/search/" method="get" class="flex gap-2 w-full">
+            <input type="text" name="q" id="search-input" placeholder="Search artist, album, or song..." class="form-input flex-1">
+            <button type="submit" class="button">Search</button>
+        </form>
+    </div>
+    <div id="browser-content" class="file-list">
+        <p>Loading artists...</p>
+    </div>
+</div>
+
+<div id="selection-toolbar" class="selection-toolbar hidden">
+    <button id="toggle-select-mode" class="button secondary small">Merge</button>
+    <span id="selected-count" class="hidden">0 selected</span>
+    <button id="merge-selected" class="button secondary small hidden" disabled>Merge</button>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, SelectionToolbar } from '/static/app.js';
+
+    const container = document.getElementById('browser-content');
+    let selectionToolbar;
+
+    async function loadArtists() {
+        const data = await fetchJSON('/api/browse?path=');
+        container.innerHTML = '';
+        data.items.forEach(item => {
+            if (item.type !== 'directory') return;
+            const div = document.createElement('div');
+            div.className = 'file-item directory';
+            div.setAttribute('role', 'button');
+            div.setAttribute('tabindex', '0');
+            div.dataset.path = item.path;
+            div.textContent = item.name;
+            
+            const handleClick = (e) => {
+                if (selectionToolbar && selectionToolbar.handleItemClick(div, item.path)) {
+                    return;
+                }
+                window.location.href = `/browser/artist/${encodeURIComponent(item.name)}`;
+            };
+            
+            div.addEventListener('click', handleClick);
+            div.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleClick(e);
+                }
+            });
+            
+            container.appendChild(div);
+        });
+
+        const artistCount = data.items.filter(i => i.type === 'directory').length;
+        const toolbarEl = document.getElementById('selection-toolbar');
+        if (artistCount >= 2) {
+            toolbarEl.classList.remove('hidden');
+            selectionToolbar = new SelectionToolbar({
+                container,
+                onMerge: async (source, target) => {
+                    if (!confirm(`Merge "${source}" into "${target}"?`)) return;
+                    const res = await fetchJSON('/api/merge_artists', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ source, target, overwrite: false })
+                    });
+                    if (res.error) {
+                        alert('Error: ' + res.error);
+                    } else if (res.conflicts?.length) {
+                        alert('Conflicts: ' + res.conflicts.join(', '));
+                    } else {
+                        alert('Merge successful');
+                        loadArtists();
+                        selectionToolbar.clearSelection();
+                        selectionToolbar.selectionMode = false;
+                        selectionToolbar.updateUI();
+                    }
+                },
+                getItemPath: el => el.dataset.path,
+                isSelectable: el => el.classList.contains('directory')
+            });
+        } else {
+            toolbarEl.classList.add('hidden');
+        }
+    }
+
+    loadArtists();
+</script>
+{% endblock %}

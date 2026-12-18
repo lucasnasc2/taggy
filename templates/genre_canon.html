@@ -1,0 +1,1027 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <button id="ai-generate-btn" class="toolbar-button ai-button">🤖 AI Gen</button>
+            <a href="/genres" class="toolbar-button secondary">← Back</a>
+        </div>
+        <div id="normalize-status" class="cache-info"></div>
+    </div>
+
+    <div style="margin-bottom: 2rem;">
+        <h3>➕ Add New Genre to Master List</h3>
+        <div class="filter-row flex gap-4">
+            <div class="filter-group" style="flex: 3;">
+                <label>New Genre Name</label>
+                <input type="text" id="new-genre-input" placeholder="e.g., synthwave, vaporwave" class="filter-input" autocomplete="off">
+            </div>
+            <div class="filter-group" style="flex: 1; min-width: 120px;">
+                <label>&nbsp;</label>
+                <button id="add-genre-btn" class="button w-full">Add Genre</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- AI Generation Modal -->
+    <div id="ai-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>🤖 AI-Powered Rule Generation</h3>
+                <button class="modal-close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div id="ai-status" class="ai-status">
+                    <p>Checking AI service status...</p>
+                </div>
+                
+                <div class="ai-options" style="margin: 1.5rem 0;">
+                    <div class="filter-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="exclude-existing" checked>
+                            <span>Exclude genres already in existing rules</span>
+                        </label>
+                        <p class="help-text">When checked, AI will only analyze genres not already covered by existing rules.</p>
+                    </div>
+                </div>
+                
+                <div id="ai-preview" class="ai-preview" style="display: none;">
+                    <h4>Preview Results</h4>
+                    <div id="preview-stats" class="preview-stats"></div>
+                    <div id="preview-rules" class="preview-rules"></div>
+                    <div id="preview-conflicts" class="preview-conflicts" style="display: none;"></div>
+                </div>
+                
+                <div id="ai-progress" class="ai-progress" style="display: none;">
+                    <div class="progress-bar">
+                        <div class="progress-fill"></div>
+                    </div>
+                    <p class="progress-text">AI is analyzing your genre list...</p>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button id="ai-preview-btn" class="button">Generate Rules</button>
+                <button id="ai-cancel-btn" class="button secondary">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <div style="margin-bottom: 2rem;">
+        <h3>➕ Add Canon Rule</h3>
+        <div class="filter-row flex gap-4">
+            <div class="filter-group" style="flex: 2;">
+                <label>Canon Genre</label>
+                <input type="text" id="canon-input" placeholder="e.g., hip hop" class="filter-input" autocomplete="off">
+            </div>
+            <div class="filter-group" style="flex: 3;">
+                <label>Variants (comma separated)</label>
+                <input type="text" id="variants-input" placeholder="hip-hop, hiphop, rap" class="filter-input">
+            </div>
+            <div class="filter-group" style="flex: 1; min-width: 120px;">
+                <label>&nbsp;</label>
+                <button id="add-rule-btn" class="button w-full">Add Rule</button>
+            </div>
+        </div>
+    </div>
+
+    <h3>📋 Existing Canon Rules</h3>
+    <div id="rules-list" class="rules-list-container">
+        <p>Loading rules...</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, setupGenreAutocomplete } from '/static/app.js';
+
+    let masterGenres = [];
+
+    async function loadMasterGenres() {
+        try {
+            const data = await fetchJSON('/api/master_list');
+            masterGenres = data.master_genres || [];
+        } catch (err) {
+            console.error('Failed to load master genres:', err);
+        }
+    }
+
+    function showStatus(msg, type) {
+        const statusDiv = document.getElementById('normalize-status');
+        statusDiv.textContent = msg;
+        statusDiv.style.color = type === 'error' ? 'var(--danger-color)'
+                             : (type === 'success' ? 'var(--primary-color)'
+                             : 'var(--text-secondary)');
+        setTimeout(() => {
+            if (statusDiv.textContent === msg) statusDiv.textContent = '';
+        }, 5000);
+    }
+
+    function renderRules(rules, editingIndex = null) {
+        const container = document.getElementById('rules-list');
+        if (!rules.length) {
+            container.innerHTML = '<p class="no-results">✨ No canon rules defined yet. Add your first rule above.</p>';
+            return;
+        }
+        let html = '';
+        for (let i = 0; i < rules.length; i++) {
+            const rule = rules[i];
+            const isEditing = i === editingIndex;
+            
+            if (isEditing) {
+                // Edit mode
+                html += `<div class="rule-card edit-mode" data-rule-index="${i}">
+                            <div class="rule-actions">
+                                <button class="action-btn save-btn" data-index="${i}" title="Save changes">💾</button>
+                                <button class="action-btn cancel-btn" data-index="${i}" title="Cancel edit">❌</button>
+                                <button class="action-btn delete-btn ml-auto" data-index="${i}" title="Delete rule">🗑️</button>
+                            </div>
+                            <div class="rule-card-canon">
+                                <span class="canon-icon">📌</span>
+                                <input type="text" class="canon-input editable-input" 
+                                       value="${escapeHtml(rule.canon)}" 
+                                       placeholder="Canon genre name"
+                                       data-autocomplete="genre"
+                                       data-original-value="${escapeHtml(rule.canon)}">
+                            </div>
+                            <div class="editable-variants">`;
+                
+                for (let j = 0; j < rule.variants.length; j++) {
+                    const variant = rule.variants[j];
+                    html += `<div class="variant-input-wrapper">
+                                <input type="text" class="variant-input editable-input" 
+                                       value="${escapeHtml(variant)}" 
+                                       placeholder="Variant"
+                                       data-autocomplete="genre"
+                                       data-original-value="${escapeHtml(variant)}">
+                                <button type="button" class="remove-variant-btn">×</button>
+                             </div>`;
+                }
+                
+                html += `<div class="variant-actions">
+                            <button type="button" class="add-variant-btn small">+ Add variant</button>
+                         </div>
+                         </div></div>`;
+            } else {
+                // View mode
+                html += `<div class="rule-card" data-rule-index="${i}">
+                            <div class="rule-actions">
+                                <button class="action-btn edit-btn" data-index="${i}" title="Edit rule">✏️</button>
+                                <button class="action-btn delete-btn ml-auto" data-index="${i}" title="Delete rule">🗑️</button>
+                            </div>
+                            <div class="rule-card-canon view-mode">📌 ${escapeHtml(rule.canon)}</div>
+                            <div class="rule-variants">`;
+                for (let v of rule.variants) {
+                    html += `<span class="variant-pill genre-pill">${escapeHtml(v)}</span>`;
+                }
+                html += `</div></div>`;
+            }
+        }
+        container.innerHTML = html;
+        
+        // Setup event listeners
+        document.querySelectorAll('.delete-btn').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                const idx = parseInt(btn.getAttribute('data-index'), 10);
+                if (confirm('Delete this canon rule?')) {
+                    await deleteRule(idx);
+                }
+            });
+        });
+        
+        document.querySelectorAll('.edit-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const idx = parseInt(btn.getAttribute('data-index'), 10);
+                enterEditMode(idx);
+            });
+        });
+        
+        document.querySelectorAll('.save-btn').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+                const idx = parseInt(btn.getAttribute('data-index'), 10);
+                await saveEditedRule(idx);
+            });
+        });
+        
+        document.querySelectorAll('.cancel-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                exitEditMode();
+            });
+        });
+        
+        // Setup variant controls for edit mode
+        if (editingIndex !== null) {
+            setupVariantControls(container.querySelector(`.rule-card[data-rule-index="${editingIndex}"]`));
+            setupAutocompleteForEditMode(editingIndex);
+        }
+    }
+    
+    function enterEditMode(index) {
+        loadRules(index); // Reload rules with this index in edit mode
+    }
+    
+    function exitEditMode() {
+        loadRules(); // Reload rules without edit mode
+    }
+    
+    async function saveEditedRule(index) {
+        const ruleCard = document.querySelector(`.rule-card[data-rule-index="${index}"]`);
+        if (!ruleCard) return;
+        
+        const canonInput = ruleCard.querySelector('.canon-input');
+        const variantInputs = ruleCard.querySelectorAll('.variant-input');
+        
+        const canon = canonInput.value.trim();
+        const variants = Array.from(variantInputs)
+            .map(input => input.value.trim())
+            .filter(v => v);
+        
+        if (!canon || variants.length === 0) {
+            showStatus('Please enter canon and at least one variant.', 'error');
+            return false;
+        }
+        
+        try {
+            const response = await fetchJSON('/api/canon/rules', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ index, canon, variants })
+            });
+            
+            await loadRules();
+            showStatus('Rule updated successfully.', 'success');
+            return true;
+        } catch (err) {
+            if (err.status === 409) {
+                // Conflict error
+                const errorData = await err.json();
+                showStatus(`Error: ${errorData.error}`, 'error');
+            } else {
+                showStatus('Error: ' + err.message, 'error');
+            }
+            return false;
+        }
+    }
+    
+    function setupVariantControls(ruleCard) {
+        if (!ruleCard) return;
+        
+        const variantsContainer = ruleCard.querySelector('.editable-variants');
+        if (!variantsContainer) return;
+        
+        // Add variant button
+        const addBtn = variantsContainer.querySelector('.add-variant-btn');
+        if (addBtn) {
+            addBtn.addEventListener('click', async () => {
+                const variantWrapper = document.createElement('div');
+                variantWrapper.className = 'variant-input-wrapper';
+                variantWrapper.innerHTML = `
+                    <input type="text" class="variant-input editable-input" 
+                           value="" placeholder="Variant" data-autocomplete="genre">
+                    <button type="button" class="remove-variant-btn">×</button>
+                `;
+                variantsContainer.insertBefore(variantWrapper, addBtn.parentElement);
+                
+                // Setup autocomplete for new input
+                const newInput = variantWrapper.querySelector('.variant-input');
+                // Ensure masterGenres is loaded
+                if (masterGenres.length === 0) {
+                    await loadMasterGenres();
+                }
+                setupGenreAutocomplete(newInput, masterGenres);
+            });
+        }
+        
+        // Remove variant buttons (event delegation)
+        variantsContainer.addEventListener('click', (e) => {
+            if (e.target.classList.contains('remove-variant-btn')) {
+                const wrapper = e.target.closest('.variant-input-wrapper');
+                if (wrapper && variantsContainer.querySelectorAll('.variant-input-wrapper').length > 1) {
+                    wrapper.remove();
+                }
+            }
+        });
+    }
+    
+    async function setupAutocompleteForEditMode(index) {
+        const ruleCard = document.querySelector(`.rule-card[data-rule-index="${index}"]`);
+        if (!ruleCard) return;
+        
+        // Ensure masterGenres is loaded
+        if (masterGenres.length === 0) {
+            await loadMasterGenres();
+        }
+        
+        const canonInput = ruleCard.querySelector('.canon-input');
+        const variantInputs = ruleCard.querySelectorAll('.variant-input');
+        
+        if (canonInput) {
+            setupGenreAutocomplete(canonInput, masterGenres);
+        }
+        
+        variantInputs.forEach(input => {
+            setupGenreAutocomplete(input, masterGenres);
+        });
+    }
+
+    async function loadRules(editingIndex = null) {
+        try {
+            const res = await fetchJSON('/api/canon/rules');
+            renderRules(res, editingIndex);
+        } catch (err) {
+            document.getElementById('rules-list').innerHTML =
+                `<p class="error-message">❌ Failed to load rules: ${escapeHtml(err.message)}</p>`;
+        }
+    }
+
+    async function deleteRule(index) {
+        try {
+            await fetchJSON('/api/canon/rules', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ index })
+            });
+            await loadRules();
+            showStatus('Rule deleted successfully.', 'success');
+        } catch (err) {
+            showStatus('Error: ' + err.message, 'error');
+        }
+    }
+
+    async function addRule(canon, variantsStr) {
+        const variants = variantsStr.split(',').map(v => v.trim()).filter(v => v);
+        if (!canon || variants.length === 0) {
+            showStatus('Please enter canon and at least one variant.', 'error');
+            return false;
+        }
+        try {
+            await fetchJSON('/api/canon/rules', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ canon, variants })
+            });
+            await loadRules();
+            document.getElementById('canon-input').value = '';
+            document.getElementById('variants-input').value = '';
+            showStatus('Rule added successfully.', 'success');
+            return true;
+        } catch (err) {
+            showStatus('Error: ' + err.message, 'error');
+            return false;
+        }
+    }
+
+
+    /**
+     * Sort genre suggestions by relevance:
+     * 1. Exact match
+     * 2. Starts with query
+     * 3. Shorter length
+     * 4. Alphabetical
+     */
+    function sortSuggestions(suggestions, query) {
+        const lowerQuery = query.toLowerCase();
+        return suggestions.sort((a, b) => {
+            const aLower = a.toLowerCase();
+            const bLower = b.toLowerCase();
+
+            // Exact match
+            const aExact = aLower === lowerQuery ? 1 : 0;
+            const bExact = bLower === lowerQuery ? 1 : 0;
+            if (aExact !== bExact) return bExact - aExact;
+
+            // Starts with query
+            const aStarts = aLower.startsWith(lowerQuery) ? 1 : 0;
+            const bStarts = bLower.startsWith(lowerQuery) ? 1 : 0;
+            if (aStarts !== bStarts) return bStarts - aStarts;
+
+            // Shorter length
+            if (a.length !== b.length) return a.length - b.length;
+
+            // Alphabetical
+            return aLower.localeCompare(bLower);
+        });
+    }
+
+    async function initAutocomplete() {
+        await loadMasterGenres();
+        const canonInput = document.getElementById('canon-input');
+        const variantsInput = document.getElementById('variants-input');
+        
+        // setupGenreAutocomplete now handles arrays directly
+        setupGenreAutocomplete(canonInput, masterGenres);
+        setupGenreAutocomplete(variantsInput, masterGenres);
+    }
+
+    document.getElementById('add-rule-btn').addEventListener('click', () => {
+        const canon = document.getElementById('canon-input').value.trim();
+        const variants = document.getElementById('variants-input').value.trim();
+        addRule(canon, variants);
+    });
+
+    // AI Generation Functions
+    const aiModal = document.getElementById('ai-modal');
+    const modalClose = document.querySelector('.modal-close');
+    const aiCancelBtn = document.getElementById('ai-cancel-btn');
+    const aiPreviewBtn = document.getElementById('ai-preview-btn');
+    const aiGenerateBtn = document.getElementById('ai-generate-btn');
+    const aiStatusDiv = document.getElementById('ai-status');
+    const aiPreviewDiv = document.getElementById('ai-preview');
+    const aiProgressDiv = document.getElementById('ai-progress');
+    const previewStatsDiv = document.getElementById('preview-stats');
+    const previewRulesDiv = document.getElementById('preview-rules');
+    const previewConflictsDiv = document.getElementById('preview-conflicts');
+
+    function showModal() {
+        aiModal.style.display = 'block';
+        checkAIStatus();
+    }
+
+    function hideModal() {
+        aiModal.style.display = 'none';
+        resetAIModal();
+    }
+
+    function resetAIModal() {
+        aiPreviewDiv.style.display = 'none';
+        aiProgressDiv.style.display = 'none';
+        aiPreviewBtn.style.display = 'block';
+        aiPreviewBtn.disabled = false;
+        previewStatsDiv.innerHTML = '';
+        previewRulesDiv.innerHTML = '';
+        previewConflictsDiv.innerHTML = '';
+        previewConflictsDiv.style.display = 'none';
+    }
+
+    async function checkAIStatus() {
+        try {
+            const status = await fetchJSON('/api/canon/ai_status');
+            if (status.available) {
+                aiStatusDiv.innerHTML = `
+                    <div class="status-success">
+                        <p>✅ AI service is available</p>
+                        <p class="small-text">Model: ${escapeHtml(status.model)} | Max requests/day: ${status.max_requests_per_day}</p>
+                    </div>
+                `;
+            } else {
+                aiStatusDiv.innerHTML = `
+                    <div class="status-error">
+                        <p>❌ AI service is not available</p>
+                        <p class="small-text">${status.has_api_key ? 'API key configured but service disabled' : 'DEEPSEEK_API_KEY not configured'}</p>
+                        <p class="help-text">Set DEEPSEEK_API_KEY environment variable to enable AI features.</p>
+                    </div>
+                `;
+                aiPreviewBtn.disabled = true;
+            }
+        } catch (err) {
+            aiStatusDiv.innerHTML = `
+                <div class="status-error">
+                    <p>❌ Failed to check AI status</p>
+                    <p class="small-text">${escapeHtml(err.message)}</p>
+                </div>
+            `;
+            aiPreviewBtn.disabled = true;
+        }
+    }
+
+    function showAIProgress(show) {
+        if (show) {
+            aiProgressDiv.style.display = 'block';
+            aiPreviewBtn.disabled = true;
+        } else {
+            aiProgressDiv.style.display = 'none';
+            aiPreviewBtn.disabled = false;
+        }
+    }
+
+    function renderPreviewRules(rules) {
+        if (!rules || rules.length === 0) {
+            return '<p class="no-results">No new rules would be added.</p>';
+        }
+        
+        let html = '<div class="preview-rules-list editable-preview">';
+        for (let i = 0; i < rules.length; i++) {
+            const rule = rules[i];
+            html += `<div class="preview-rule editable-rule" data-rule-index="${i}" data-rule-state="pending">
+                        <div class="rule-actions">
+                            <button type="button" class="action-btn approve-btn" title="Approve rule">
+                                ✅
+                            </button>
+                            <button type="button" class="action-btn dismiss-btn" title="Dismiss rule">
+                                ❌
+                            </button>
+                        </div>
+                        <div class="preview-canon">
+                            <span class="canon-icon">📌</span>
+                            <input type="text" class="canon-input editable-input" 
+                                   value="${escapeHtml(rule.canon)}" 
+                                   placeholder="Canon genre name"
+                                   data-autocomplete="genre">
+                        </div>
+                        <div class="preview-variants editable-variants">`;
+            
+            for (let j = 0; j < rule.variants.length; j++) {
+                const variant = rule.variants[j];
+                html += `<div class="variant-input-wrapper">
+                            <input type="text" class="variant-input editable-input" 
+                                   value="${escapeHtml(variant)}" 
+                                   placeholder="Variant"
+                                   data-autocomplete="genre">
+                            <button type="button" class="remove-variant-btn">×</button>
+                         </div>`;
+            }
+            
+            html += `<div class="variant-actions">
+                        <button type="button" class="add-variant-btn small">+ Add variant</button>
+                     </div>
+                     </div></div>`;
+        }
+        html += '</div>';
+        return html;
+    }
+    
+    function addVariant(button) {
+        const variantsContainer = button.closest('.editable-variants');
+        const variantWrapper = document.createElement('div');
+        variantWrapper.className = 'variant-input-wrapper';
+        variantWrapper.innerHTML = `
+            <input type="text" class="variant-input editable-input" 
+                   value="" placeholder="Variant" data-autocomplete="genre">
+            <button type="button" class="remove-variant-btn">×</button>
+        `;
+        variantsContainer.insertBefore(variantWrapper, button.parentElement);
+        // Note: masterGenres should already be loaded by the time AI preview is shown
+        // since initAutocomplete() loads masterGenres on page load
+        setupGenreAutocomplete(variantWrapper.querySelector('.variant-input'), masterGenres);
+    }
+    
+    function removeVariant(button) {
+        const wrapper = button.closest('.variant-input-wrapper');
+        if (wrapper && wrapper.parentElement.querySelectorAll('.variant-input-wrapper').length > 1) {
+            wrapper.remove();
+        }
+    }
+
+    function renderPreviewConflicts(conflicts) {
+        if (!conflicts || conflicts.length === 0) {
+            return '';
+        }
+        
+        let html = '<div class="conflicts-warning"><h5>⚠️ Conflicts Detected</h5>';
+        for (const conflict of conflicts.slice(0, 3)) { // Show first 3 conflicts
+            html += `<div class="conflict-item">
+                        <strong>${escapeHtml(conflict.canon)}</strong> conflicts with existing rules:`;
+            for (const c of conflict.conflicts.slice(0, 2)) { // Show first 2 conflicts per rule
+                html += `<div class="conflict-detail">
+                            Variant "${escapeHtml(c.variant)}" already maps to "${escapeHtml(c.existing_canon)}"
+                         </div>`;
+            }
+            if (conflict.conflicts.length > 2) {
+                html += `<div class="conflict-detail">... and ${conflict.conflicts.length - 2} more</div>`;
+            }
+            html += `</div>`;
+        }
+        if (conflicts.length > 3) {
+            html += `<div class="conflict-detail">... and ${conflicts.length - 3} more conflicts not shown</div>`;
+        }
+        html += '</div>';
+        return html;
+    }
+
+    async function previewAIRules() {
+        const excludeExisting = document.getElementById('exclude-existing').checked;
+        
+        showAIProgress(true);
+        
+        try {
+            // Start AI preview task
+            const startResult = await fetchJSON('/api/canon/ai_preview', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ exclude_existing: excludeExisting })
+            });
+            
+            if (!startResult.success) {
+                throw new Error(startResult.error || 'Failed to start AI preview');
+            }
+            
+            const taskId = startResult.task_id;
+            aiStatusDiv.innerHTML = `
+                <div class="status-info">
+                    <p>⏳ AI preview started in background...</p>
+                    <p class="small-text">Task ID: ${escapeHtml(taskId)}</p>
+                    <p class="help-text">This may take 30-60 seconds for large genre lists.</p>
+                </div>
+            `;
+            
+            // Poll for task completion
+            let attempts = 0;
+            const maxAttempts = 300; // 5 minutes (300 * 1 second)
+            
+            const pollTask = async () => {
+                attempts++;
+                if (attempts > maxAttempts) {
+                    throw new Error('AI preview timed out after 5 minutes');
+                }
+                
+                const taskResult = await fetchJSON(`/api/canon/ai_task/${taskId}`);
+                
+                if (!taskResult.success) {
+                    throw new Error(taskResult.error || 'Task not found');
+                }
+                
+                if (taskResult.status === 'completed') {
+                    const result = taskResult.result;
+                    
+                    // Show preview
+                    aiPreviewDiv.style.display = 'block';
+                    
+                    // Update stats
+                    const stats = result.stats || {};
+                    previewStatsDiv.innerHTML = `
+                        <div class="stats-grid">
+                            <div class="stat-item">
+                                <div class="stat-value">${stats.total_genres_analyzed || 0}</div>
+                                <div class="stat-label">Genres Analyzed</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="stat-value">${result.would_add_count || 0}</div>
+                                <div class="stat-label">New Rules</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="stat-value">${stats.valid_rules_count || 0}</div>
+                                <div class="stat-label">Valid Rules</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="stat-value">${stats.conflict_count || 0}</div>
+                                <div class="stat-label">Conflicts</div>
+                            </div>
+                        </div>
+                    `;
+                    
+                    // Show rules preview
+                    previewRulesDiv.innerHTML = renderPreviewRules(result.valid_rules);
+                    
+                    // Setup event delegation for variant controls
+                    previewRulesDiv.addEventListener('click', (e) => {
+                        if (e.target.classList.contains('remove-variant-btn')) {
+                            removeVariant(e.target);
+                        } else if (e.target.classList.contains('add-variant-btn')) {
+                            addVariant(e.target);
+                        }
+                    });
+                    
+                    // Initialize autocomplete for all editable inputs
+                    setTimeout(() => {
+                        const canonInputs = previewRulesDiv.querySelectorAll('.canon-input');
+                        const variantInputs = previewRulesDiv.querySelectorAll('.variant-input');
+                        
+                        canonInputs.forEach(input => {
+                            setupGenreAutocomplete(input, masterGenres);
+                        });
+                        
+                        variantInputs.forEach(input => {
+                            setupGenreAutocomplete(input, masterGenres);
+                        });
+                    }, 100);
+                    
+                    // Show conflicts if any
+                    if (result.conflicts && result.conflicts.length > 0) {
+                        previewConflictsDiv.innerHTML = renderPreviewConflicts(result.conflicts);
+                        previewConflictsDiv.style.display = 'block';
+                    }
+                    
+                    // Disable the Generate Rules button when preview is shown
+                    aiPreviewBtn.disabled = true;
+                    
+                    // Add save approved rules button
+                    const previewActions = document.createElement('div');
+                    previewActions.className = 'preview-actions';
+                    previewActions.innerHTML = `
+                        <button type="button" class="save-approved-btn button primary">
+                            💾 Save Approved Rules
+                        </button>
+                        <div class="approved-count" style="margin-left: 1rem; color: var(--text-secondary);">
+                            <span id="approved-count">0</span> rules approved
+                        </div>
+                    `;
+                    
+                    // Add event listener to save approved button
+                    previewActions.querySelector('.save-approved-btn').addEventListener('click', saveApprovedRules);
+                    
+                    previewRulesDiv.appendChild(previewActions);
+                    
+                    // Setup event delegation for approve/dismiss buttons
+                    previewRulesDiv.addEventListener('click', (e) => {
+                        if (e.target.classList.contains('approve-btn') || e.target.closest('.approve-btn')) {
+                            const btn = e.target.classList.contains('approve-btn') ? e.target : e.target.closest('.approve-btn');
+                            approveRule(btn.closest('.editable-rule'));
+                        } else if (e.target.classList.contains('dismiss-btn') || e.target.closest('.dismiss-btn')) {
+                            const btn = e.target.classList.contains('dismiss-btn') ? e.target : e.target.closest('.dismiss-btn');
+                            dismissRule(btn.closest('.editable-rule'));
+                        }
+                    });
+                    
+                    // Update approved count
+                    updateApprovedCount();
+                    
+                    showAIProgress(false);
+                    return true;
+                    
+                } else if (taskResult.status === 'failed') {
+                    throw new Error(taskResult.error || 'AI preview task failed');
+                } else if (taskResult.status === 'running') {
+                    // Still running, update status
+                    aiStatusDiv.innerHTML = `
+                        <div class="status-info">
+                            <p>⏳ AI is analyzing your genre list...</p>
+                            <p class="small-text">Task ID: ${escapeHtml(taskId)} | Status: ${taskResult.status}</p>
+                            <p class="help-text">Attempt ${attempts}/${maxAttempts} - This may take 30-60 seconds.</p>
+                        </div>
+                    `;
+                    // Continue polling after 1 second
+                    setTimeout(pollTask, 1000);
+                    return false;
+                } else {
+                    // queued or other status, continue polling
+                    setTimeout(pollTask, 1000);
+                    return false;
+                }
+            };
+            
+            // Start polling
+            await pollTask();
+            
+        } catch (err) {
+            aiStatusDiv.innerHTML = `
+                <div class="status-error">
+                    <p>❌ AI preview failed</p>
+                    <p class="small-text">${escapeHtml(err.message)}</p>
+                </div>
+            `;
+            showAIProgress(false);
+        }
+    }
+
+    // async function generateAIRules() {
+    //     const excludeExisting = document.getElementById('exclude-existing').checked;
+    //     
+    //     showAIProgress(true);
+    //     aiGenerateConfirmBtn.disabled = true;
+    //     
+    //     try {
+    //         const result = await fetchJSON('/api/canon/ai_generate', {
+    //             method: 'POST',
+    //             headers: { 'Content-Type': 'application/json' },
+    //             body: JSON.stringify({ exclude_existing: excludeExisting })
+    //         });
+    //         
+    //         if (!result.success) {
+    //             throw new Error(result.error || 'AI generation failed');
+    //         }
+    //         
+    //         // Show success message
+    //         aiStatusDiv.innerHTML = `
+    //             <div class="status-success">
+    //                 <p>✅ AI generation started</p>
+    //                 <p class="small-text">Analyzing ${result.genres_count} genres...</p>
+    //                 <p class="help-text">Rules will be added in the background. Check the logs for details.</p>
+    //             </div>
+    //         `;
+    //         
+    //         // Close modal after a delay
+    //         setTimeout(() => {
+    //             hideModal();
+    //             showStatus('AI rule generation started in background. Check logs for progress.', 'info');
+    //             // Reload rules after a moment
+    //             setTimeout(() => loadRules(), 2000);
+    //         }, 2000);
+    //         
+    //     } catch (err) {
+    //         aiStatusDiv.innerHTML = `
+    //             <div class="status-error">
+    //                 <p>❌ AI generation failed</p>
+    //                 <p class="small-text">${escapeHtml(err.message)}</p>
+    //             </div>
+    //         `;
+    //     } finally {
+    //         showAIProgress(false);
+    //         aiGenerateConfirmBtn.disabled = false;
+    //     }
+    // }
+
+    // New functions for approve/dismiss workflow
+    function approveRule(ruleElement) {
+        const currentState = ruleElement.getAttribute('data-rule-state');
+        if (currentState === 'dismissed') {
+            // Restore from dismissed
+            ruleElement.setAttribute('data-rule-state', 'pending');
+            ruleElement.style.opacity = '1';
+            ruleElement.style.filter = 'none';
+            const restoreBtn = ruleElement.querySelector('.restore-rule-btn');
+            if (restoreBtn) restoreBtn.remove();
+        } else {
+            // Approve from pending
+            ruleElement.setAttribute('data-rule-state', 'approved');
+        }
+        updateApprovedCount();
+    }
+    
+    function dismissRule(ruleElement) {
+        ruleElement.setAttribute('data-rule-state', 'dismissed');
+        ruleElement.style.opacity = '0.6';
+        ruleElement.style.filter = 'grayscale(70%)';
+        
+        // Add restore button
+        const ruleActions = ruleElement.querySelector('.rule-actions');
+        if (ruleActions && !ruleActions.querySelector('.restore-rule-btn')) {
+            const restoreBtn = document.createElement('button');
+            restoreBtn.type = 'button';
+            restoreBtn.className = 'restore-rule-btn';
+            restoreBtn.title = 'Restore rule';
+            restoreBtn.textContent = '↩️';
+            restoreBtn.addEventListener('click', () => approveRule(ruleElement));
+            ruleActions.appendChild(restoreBtn);
+        }
+        updateApprovedCount();
+    }
+    
+    function updateApprovedCount() {
+        const previewRulesDiv = document.getElementById('preview-rules');
+        if (!previewRulesDiv) return;
+        
+        const approvedRules = previewRulesDiv.querySelectorAll('.editable-rule[data-rule-state="approved"]');
+        const countElement = document.getElementById('approved-count');
+        if (countElement) {
+            countElement.textContent = approvedRules.length;
+        }
+        
+        // Update button text
+        const saveBtn = document.querySelector('.save-approved-btn');
+        if (saveBtn) {
+            if (approvedRules.length === 0) {
+                saveBtn.disabled = true;
+                saveBtn.textContent = '💾 Save Approved Rules';
+            } else {
+                saveBtn.disabled = false;
+                saveBtn.textContent = `💾 Save ${approvedRules.length} Approved Rules`;
+            }
+        }
+    }
+    
+    async function saveApprovedRules() {
+        const previewRulesDiv = document.getElementById('preview-rules');
+        if (!previewRulesDiv) return;
+        
+        const approvedRules = previewRulesDiv.querySelectorAll('.editable-rule[data-rule-state="approved"]');
+        if (approvedRules.length === 0) {
+            showStatus('No rules approved for saving.', 'error');
+            return;
+        }
+        
+        const rules = [];
+        for (const ruleElement of approvedRules) {
+            const canonInput = ruleElement.querySelector('.canon-input');
+            const variantInputs = ruleElement.querySelectorAll('.variant-input');
+            
+            const canon = canonInput.value.trim();
+            const variants = Array.from(variantInputs)
+                .map(input => input.value.trim())
+                .filter(v => v && v.toLowerCase() !== canon.toLowerCase());
+            
+            if (canon && variants.length > 0) {
+                rules.push({
+                    canon: canon,
+                    variants: variants,
+                    ai_generated: true
+                });
+            }
+        }
+        
+        if (rules.length === 0) {
+            showStatus('No valid rules to save. Please check your inputs.', 'error');
+            return;
+        }
+        
+        try {
+            const result = await fetchJSON('/api/canon/save_custom_rules', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    rules: rules,
+                    mode: 'merge'  // Always merge approved rules with existing
+                })
+            });
+            
+            if (result.success) {
+                showStatus(`${rules.length} approved rules saved successfully!`, 'success');
+                hideModal();
+                setTimeout(() => loadRules(), 1000);
+            } else {
+                showStatus(`Failed to save approved rules: ${result.error}`, 'error');
+            }
+        } catch (err) {
+            showStatus(`Error saving approved rules: ${err.message}`, 'error');
+        }
+    }
+
+    async function saveCustomRules(mode) {
+        const previewRulesDiv = document.getElementById('preview-rules');
+        const editableRules = previewRulesDiv.querySelectorAll('.editable-rule');
+        
+        const rules = [];
+        for (const ruleElement of editableRules) {
+            const canonInput = ruleElement.querySelector('.canon-input');
+            const variantInputs = ruleElement.querySelectorAll('.variant-input');
+            
+            const canon = canonInput.value.trim();
+            const variants = Array.from(variantInputs)
+                .map(input => input.value.trim())
+                .filter(v => v && v.toLowerCase() !== canon.toLowerCase());
+            
+            if (canon && variants.length > 0) {
+                rules.push({
+                    canon: canon,
+                    variants: variants,
+                    ai_generated: true
+                });
+            }
+        }
+        
+        if (rules.length === 0) {
+            showStatus('No valid rules to save. Please check your inputs.', 'error');
+            return;
+        }
+        
+        try {
+            const result = await fetchJSON('/api/canon/save_custom_rules', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    rules: rules,
+                    mode: mode
+                })
+            });
+            
+            if (result.success) {
+                showStatus(`Rules ${mode === 'replace' ? 'replaced' : 'merged'} successfully!`, 'success');
+                hideModal();
+                setTimeout(() => loadRules(), 1000);
+            } else {
+                showStatus(`Failed to save rules: ${result.error}`, 'error');
+            }
+        } catch (err) {
+            showStatus(`Error saving rules: ${err.message}`, 'error');
+        }
+    }
+
+    // Event Listeners for AI
+    aiGenerateBtn.addEventListener('click', showModal);
+    modalClose.addEventListener('click', hideModal);
+    aiCancelBtn.addEventListener('click', hideModal);
+    
+    aiPreviewBtn.addEventListener('click', previewAIRules);
+    
+    // Close modal when clicking outside
+    window.addEventListener('click', (event) => {
+        if (event.target === aiModal) {
+            hideModal();
+        }
+    });
+
+    // Add new genre functionality
+    document.getElementById('add-genre-btn').addEventListener('click', async () => {
+        const input = document.getElementById('new-genre-input');
+        const genre = input.value.trim();
+        if (!genre) return alert('Please enter a genre name.');
+        try {
+            const res = await fetch('/api/genre/add_to_list', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ genre })
+            });
+            if (!res.ok) throw new Error(await res.text());
+            const result = await res.json();
+            alert(result.message || `"${genre}" added to master list.`);
+            input.value = '';
+            // Reload master genres for autocomplete
+            await loadMasterGenres();
+        } catch (err) {
+            alert('Failed to add genre: ' + err.message);
+        }
+    });
+
+    // Setup autocomplete for new genre input
+    async function setupNewGenreAutocomplete() {
+        await loadMasterGenres();
+        const newGenreInput = document.getElementById('new-genre-input');
+        if (newGenreInput) {
+            setupGenreAutocomplete(newGenreInput, masterGenres);
+        }
+    }
+
+    initAutocomplete();
+    setupNewGenreAutocomplete();
+    loadRules();
+</script>
+{% endblock %}

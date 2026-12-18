@@ -1,0 +1,12 @@
+.git
+.github
+.gitignore
+.env
+.env.*
+data
+logs
+__pycache__
+*.pyc
+*.bak*
+.venv
+venv

@@ -1,0 +1,593 @@
+2022
+acid house
+acid jazz
+acoustic
+african
+afrobeat
+afrobeats
+afro-funk
+afropop
+alternative
+altiplanico
+amapiano
+americana
+anarcho-punk
+andalusian classical
+apala
+appalachian
+arabic pop
+axe
+azonto
+bachata
+baile funk
+baião
+bambuco
+banda
+baroque
+bass
+benga
+bhangra
+big band
+black metal
+bluegrass
+blues
+bolero
+bongo flava
+boogaloo
+boom bap
+bossa nova
+brazilian
+brazilian funk
+breakbeat
+breakcore
+britpop
+bubblegum pop
+c-pop
+cajun
+calypso
+canadian rock
+cantopop
+carnatic
+celtic
+cha-cha-cha
+chaabi
+chamber pop
+chanson
+chicago blues
+chicago drill
+children's music
+chinese traditional
+chopped and screwed
+choro
+christian
+christmas
+city pop
+classic rock
+classical
+cloud rap
+comedy
+compas
+conscious rap
+contemporary classical
+cool jazz
+corridos tumbados
+country
+coupé-décalé
+crunk
+crust punk
+cuarteto
+cuban jazz
+cumbia
+cumbia villera
+dance-pop
+dancehall
+dangdut
+dark country
+dark wave
+death metal
+deathcore
+deep house
+dembow
+desert blues
+desert reggae
+detroit techno
+dirty south
+dixieland
+djent
+doo-wop
+doom metal
+downtempo
+dream pop
+drill
+drone
+drum and bass
+drumline
+dub
+dub techno
+dubstep
+early music
+east coast hip hop
+easy listening
+electro
+electroacoustic
+electronic
+emo
+enka
+ethnic electronic
+ethio-jazz
+europop
+eurodance
+experimental
+filmi
+flamenco
+folk
+folk metal
+folk-pop
+folk-rock
+forró
+freak folk
+free jazz
+frenchcore
+frevo
+fuji
+funk
+funk carioca
+funk rock
+funky house
+fusion
+g-funk
+gabber
+gangsta rap
+garage house
+garage rock
+gauze
+ghetto house
+ghazal
+ghettotech
+glam rock
+glitch
+glitch-hop
+gnawa
+goa trance
+gospel
+gothic rock
+gqom
+gregorian chant
+grime
+grindcore
+grunge
+guajira
+gypsy jazz
+haka
+handsup
+happy hardcore
+hard bop
+hard rock
+hardcore hip hop
+hardcore punk
+hardstyle
+harmonica blues
+heartland rock
+heavy metal
+highlife
+hindustani classical
+hiplife
+hip hop
+honky-tonk
+horror punk
+house
+huayno
+hyperpop
+idm
+impressionist
+indian classical
+indian pop
+indie
+indie folk
+indie pop
+indie rock
+indonesian pop
+industrial
+industrial metal
+industrial rock
+instrumental
+intelligent dance music
+italo disco
+j-pop
+j-rock
+jazz
+jazz fusion
+jazz rap
+jazz-rock
+jawaiian
+jùjú
+juke
+jump blues
+jump up
+jungle
+k-pop
+kawaii future bass
+kizomba
+klezmer
+krautrock
+kwaito
+latin
+latin alternative
+latin jazz
+latin pop
+latin rock
+latin trap
+lovers rock
+luk thung
+luk krung
+mákina
+makossa
+malagasy
+maloya
+mambo
+mandopop
+mariachi
+math rock
+mbalax
+mbube
+medieval
+merengue
+metal
+metalcore
+mexican regional
+miami bass
+microhouse
+middle eastern
+milonga
+minimal
+minimalist
+mod
+modern classical
+modernist
+morna
+motown
+mpb
+musette
+musique concrète
+narcocorrido
+neo-classical metal
+neo-soul
+neofolk
+neue deutsche härte
+neurofunk
+new age
+new jack swing
+new wave
+nigerian hip hop
+no wave
+noise
+norteño
+northern soul
+nu-disco
+nu-metal
+nu-jazz
+nueva canción
+oi!
+opera
+operatic pop
+orchestral
+oud
+pachanga
+pagode
+paisley underground
+parody
+persian classical
+persian pop
+phonk
+pinoy rock
+polka
+pop
+pop punk
+pop rap
+pop rock
+post-bop
+post-grunge
+post-hardcore
+post-metal
+post-punk
+post-rock
+power electronics
+power metal
+power pop
+progressive house
+progressive metal
+progressive pop
+progressive rock
+progressive trance
+psychedelic folk
+psychedelic pop
+psychedelic rock
+psytrance
+punta
+punk
+punk rock
+qawwali
+quiet storm
+r&b
+raga rock
+ragga
+ragga-jungle
+raï
+ranchera
+rap
+rap metal
+rap rock
+reggae
+reggae en español
+reggae fusion
+reggaeton
+regional mexican
+religious
+rembetiko
+renaissance
+revisionist
+rhythm and blues
+rock
+rock and roll
+rock en español
+rockabilly
+rocksteady
+romantic
+roots reggae
+roots rock
+rumba
+rumba flamenca
+salsa
+samba
+samba rock
+samba-reggae
+sertanejo
+sertanejo universitário
+shibuya-kei
+shoegaze
+singer-songwriter
+ska
+skacore
+skiffle
+slow core
+sludge metal
+soca
+soft rock
+son
+son cubano
+son montuno
+soukous
+soul
+soul blues
+soundtrack
+southern hip hop
+southern rock
+space rock
+spoken word
+stoner rock
+stoner metal
+stride
+sufi
+sufi rock
+surf rock
+swamp pop
+swing
+symphonic metal
+symphonic rock
+synthpop
+synthwave
+taiwanese pop
+tango
+tango argentino
+tango nuevo
+taarab
+tech house
+techno
+tecno brega
+tejano
+thrash metal
+timba
+traditional folk
+trance
+trap
+trap latino
+trip-hop
+tropical
+tropicalia
+trot
+turntablism
+uk drill
+uk funky
+uk garage
+unplugged
+uplifting trance
+urban contemporary
+v-pop
+vallenato
+vaporwave
+video game music
+viking metal
+vintage
+violin
+vocal jazz
+west african
+west coast hip hop
+western
+western swing
+world
+worldbeat
+worship
+yacht rock
+yé-yé
+youth
+zeuhl
+zydeco
+abstract hip-hop
+alternative folk
+alternative hip-hop
+corno
+corrido
+corrido belico
+corrido tumbado
+country dreams
+dance
+español
+folk rock
+forro
+french hip hop
+funk bh
+indietronica
+jovem guarda
+lo-fi beat
+neoperreo
+new haven
+nordestino
+piseiro
+ragga-reggae
+regional mexicano
+rnb
+sierreño
+symphonic prog
+urbano latino
+chanson française
+alternative rock
+argentina
+brazil
+brega funk
+brega-funk
+france
+french
+rock en espanol
+rock latino
+venezuela
+venezuelan rock
+90's alternative
+90s alternative
+acoustic pop
+acoustic rock
+adult alternative
+adult alternative pop/rock
+adult contemporary
+alt rock
+alt. metal
+alternative country
+alternative dance
+alternative hardcore
+alternative hip hop
+alternative metal
+alternative pop
+alternative rock music
+alternative-rock
+ambient pop
+art pop
+art rock
+aternative dance
+ballad
+baroque pop
+blue-eyed soul
+blues rock
+brazilian phonk
+breakbeat hardcore
+britrock
+celtic rock
+christian metal
+christian rock
+christmas music
+classic pop and rock
+college rock
+comedy rock
+contemporary folk
+cosmic american music
+country rock
+crossover
+crossover prog
+dance-rock
+dark punk
+desert rock
+disco
+electro house
+electronic rock
+electronica
+electropop
+emo pop
+emo punk
+emo-pop
+ethereal wave
+experimental hip hop
+experimental pop
+experimental rock
+folk pop
+folktronica
+funk / soul
+funk metal
+funk paulista
+garage punk
+garage rock revival
+geek rock
+glam metal
+glam rock music
+gothic metal
+hard alternative
+hardcore
+hardcore breaks
+hatecore
+hawaiian glam metal
+hip-hop
+jam band
+jangle pop
+jazz pop
+jazz rock
+lounge
+mainstream rock
+melodic death metal
+melodic hardcore
+melodic punk
+mid-school hip hop
+modern hard rock
+musical
+neo-psychedelia
+new romantic
+new york hardcore
+noise pop
+noise rock
+nu metal
+peruvian punk
+peruvian rock
+piano pop
+piano rock
+pigfuck
+pop reggae
+pop soul
+pop/rock
+post grunge
+post punk
+post-britpop
+post-punk revival
+powerpop
+progressive rock music
+punk peru
+rapcore
+rave
+reggae rock
+riot grrrl
+rock fusion
+rock music
+rock opera
+rock peruano
+rock pop
+sad girl pop
+singer/songwriter
+ska punk
+skate punk
+spacegrunge
+straight edge
+surf
+surf punk
+synth rock
+synth-pop
+synthrock
+teen pop
+third wave ska
+trip hop
+urban
+peruvian

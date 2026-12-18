@@ -1,0 +1,374 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <!-- Track Header with Album Cover and Info -->
+    <div class="artist-header">
+        <div id="album-cover" class="artist-photo initials">
+            <!-- Album cover will be loaded by JavaScript -->
+        </div>
+        <div class="album-info">
+            <div class="album-name">{{ track }}</div>
+            <div class="artist-name">
+                by <a href="/browser/artist/{{ artist|urlencode }}">{{ artist }}</a> ·
+                on <a href="/browser/album/{{ artist|urlencode }}/{{ album|urlencode }}">{{ album }}</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Stats Ribbon (optional - could show track number, duration, play count) -->
+    <div id="stats-ribbon" class="ribbon stats" style="display: none;">
+        <!-- Track stats will be loaded by JavaScript if available -->
+    </div>
+
+    <!-- Audio Player -->
+    <div class="audio-wrapper">
+        <audio controls>
+            <source src="/music/{{ artist }}/{{ album }}/{{ track }}" type="audio/mpeg">
+            Your browser does not support the audio element.
+        </audio>
+    </div>
+
+    <!-- Edit Tags Form -->
+    <form id="tag-form">
+        <div class="form-group">
+            <label for="artist">Artist:</label>
+            <input type="text" name="artist" id="artist" class="form-input" placeholder="Artist name">
+        </div>
+
+        <div class="form-group">
+            <label for="album">Album:</label>
+            <input type="text" name="album" id="album" class="form-input" placeholder="Album name">
+        </div>
+
+        <div class="form-group">
+            <label for="title">Title:</label>
+            <input type="text" name="title" id="title" class="form-input" placeholder="Track title">
+        </div>
+
+        <div class="form-group">
+            <label for="genre">Genre:</label>
+            <input type="text" name="genre" id="genre" class="form-input" placeholder="e.g. rock, alternative">
+        </div>
+
+        <div class="form-group">
+            <label for="mood">Mood:</label>
+            <div class="input-with-icon">
+                <span class="input-icon">✨</span>
+                <input type="text" name="mood" id="mood" class="form-input" placeholder="e.g. energetic, melancholic">
+            </div>
+        </div>
+
+        <!-- Mood Suggestions Ribbon -->
+        <div id="mood-suggestions-ribbon" class="genre-ribbon hidden">
+            <div class="ribbon-header">
+                <span class="ribbon-title">Mood Suggestions</span>
+                <button id="refresh-mood-suggestions" class="ribbon-refresh" title="Refresh suggestions">↻</button>
+            </div>
+            <div id="mood-suggestion-pills" class="genre-pill-container suggestion-pills">
+                <!-- Mood suggestion pills will be inserted here -->
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="year">Year:</label>
+            <input type="text" name="year" id="year" class="form-input" placeholder="e.g. 2023">
+        </div>
+
+        <div class="flex gap-2 mt-4">
+            <button type="submit" class="button">Save</button>
+        </div>
+    </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, setupGenreAutocomplete } from '/static/app.js';
+
+    // Decode artist/album/track from Jinja2 with tojson to avoid HTML entity mangling
+    const ARTIST = {{ artist|tojson }};
+    const ALBUM = {{ album|tojson }};
+    const TRACK = {{ track|tojson }};
+
+    const albumCover = document.getElementById('album-cover');
+    const statsRibbon = document.getElementById('stats-ribbon');
+    const artistInput = document.getElementById('artist');
+    const albumInput = document.getElementById('album');
+    const titleInput = document.getElementById('title');
+    const genreInput = document.getElementById('genre');
+    const moodInput = document.getElementById('mood');
+    const yearInput = document.getElementById('year');
+    const tagForm = document.getElementById('tag-form');
+    const refreshMoodSuggestionsBtn = document.getElementById('refresh-mood-suggestions');
+    const moodSuggestionsRibbon = document.getElementById('mood-suggestions-ribbon');
+    const moodSuggestionPills = document.getElementById('mood-suggestion-pills');
+    
+    let hasTriggeredMoodAnalysis = false;
+
+    async function loadAlbumCover() {
+        try {
+            // Load album cover from Navidrome (same API as album_edit.html)
+            const coverUrl = `/api/album_cover?artist=${encodeURIComponent(ARTIST)}&album=${encodeURIComponent(ALBUM)}`;
+            const response = await fetch(coverUrl);
+
+            if (response.ok) {
+                albumCover.className = 'artist-photo';
+                albumCover.innerHTML = `<img src="${coverUrl}" alt="${escapeHtml(ALBUM)}">`;
+            } else {
+                // Show initials as fallback
+                albumCover.className = 'artist-photo initials';
+                albumCover.textContent = ALBUM.substring(0, 2).toUpperCase() || '??';
+            }
+        } catch (e) {
+            console.error('Failed to load album cover:', e);
+            // Fallback to initials
+            albumCover.className = 'artist-photo initials';
+            albumCover.textContent = ALBUM.substring(0, 2).toUpperCase() || '??';
+        }
+    }
+
+    async function loadTrackStats() {
+        try {
+            // TODO: If there's a Navidrome API for track stats, fetch it here
+            // For now, we'll keep this as a placeholder
+
+            // Hide stats ribbon since we don't have data yet
+            statsRibbon.style.display = 'none';
+
+        } catch (e) {
+            console.error('Failed to load track stats:', e);
+            statsRibbon.style.display = 'none';
+        }
+    }
+
+    // Load master genres for autocomplete
+    async function loadMasterGenres() {
+        try {
+            const data = await fetchJSON('/api/master_list');
+            return data.master_genres || [];
+        } catch (err) {
+            console.error('Failed to load master genres:', err);
+            return [];
+        }
+    }
+
+    // Initialize autocomplete after page loads
+    async function initAutocomplete() {
+        const masterGenres = await loadMasterGenres();
+        if (masterGenres.length > 0) {
+            setupGenreAutocomplete(genreInput, masterGenres);
+        } else {
+            // Fallback to API-based autocomplete
+            setupGenreAutocomplete(genreInput);
+        }
+    }
+
+    async function loadTrack() {
+        const path = `${ARTIST}/${ALBUM}/${TRACK}`;
+        try {
+            const tags = await fetchJSON(`/api/tags?path=${encodeURIComponent(path)}`);
+            artistInput.value = tags.artist || '';
+            albumInput.value = tags.album || '';
+            titleInput.value = tags.title || '';
+            genreInput.value = tags.genre || '';
+            moodInput.value = tags.mood || '';
+            yearInput.value = tags.year || '';
+        } catch (e) {
+            console.error('Failed to load track tags:', e);
+        }
+    }
+
+    async function saveTrack(e) {
+        e.preventDefault();
+        const path = `${ARTIST}/${ALBUM}/${TRACK}`;
+        const tags = {
+            artist: artistInput.value,
+            album: albumInput.value,
+            title: titleInput.value,
+            genre: genreInput.value,
+            mood: moodInput.value,
+            year: yearInput.value
+        };
+
+        try {
+            const response = await fetch(`/api/tags?path=${encodeURIComponent(path)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(tags)
+            });
+
+            const data = await response.json();
+            if (data.error) {
+                alert('Error saving tags: ' + data.error);
+            } else {
+                alert('Tags saved successfully');
+                // Optionally redirect back to album page
+                // window.location.href = `/browser/album/${ARTIST}/${ALBUM}`;
+            }
+        } catch (error) {
+            alert('Error saving tags: ' + error.message);
+        }
+    }
+
+    // Mood Analysis Functions
+    async function startMoodAnalysis() {
+        const path = `${ARTIST}/${ALBUM}/${TRACK}`;
+        
+        // Show loading state
+        moodSuggestionsRibbon.classList.remove('hidden');
+        moodSuggestionPills.innerHTML = '<div class="genre-pill pill-loading">Analyzing track for mood suggestions...</div>';
+        
+        try {
+            // Start mood analysis
+            const response = await fetch('/api/mood/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path })
+            });
+            
+            const data = await response.json();
+            
+            if (!data.success) {
+                throw new Error(data.error || 'Failed to start mood analysis');
+            }
+            
+            // Poll for completion
+            const taskId = data.task_id;
+            await pollMoodAnalysisStatus(taskId);
+            
+        } catch (error) {
+            console.error('Mood analysis failed:', error);
+            moodSuggestionPills.innerHTML = `<div class="genre-pill pill-error">Error: ${escapeHtml(error.message)}</div>`;
+        }
+    }
+
+    async function pollMoodAnalysisStatus(taskId) {
+        const maxAttempts = 60; // 5 minutes max (5 seconds per attempt)
+        let attempts = 0;
+        
+        const poll = async () => {
+            attempts++;
+            
+            try {
+                const response = await fetch(`/api/mood/analyze/status/${taskId}`);
+                const data = await response.json();
+                
+                if (!data.success) {
+                    throw new Error(data.error || 'Task not found');
+                }
+                
+                if (data.status === 'completed') {
+                    // Analysis complete, display results
+                    displayMoodSuggestions(data.result.ai_mood_analysis);
+                } else if (data.status === 'failed') {
+                    throw new Error(data.error || 'Analysis failed');
+                } else if (data.status === 'running' || data.status === 'queued') {
+                    // Still processing, continue polling
+                    if (attempts >= maxAttempts) {
+                        throw new Error('Analysis timed out after 5 minutes');
+                    }
+                    setTimeout(poll, 5000); // Poll every 5 seconds
+                }
+            } catch (error) {
+                console.error('Polling failed:', error);
+                moodSuggestionPills.innerHTML = `<div class="genre-pill pill-error">Error: ${escapeHtml(error.message)}</div>`;
+            }
+        };
+        
+        // Start polling
+        await poll();
+    }
+
+    function displayMoodSuggestions(moods) {
+        // Clear container
+        moodSuggestionPills.innerHTML = '';
+        
+        if (!moods || moods.length === 0) {
+            moodSuggestionPills.innerHTML = '<div class="genre-pill pill-empty">No mood suggestions available</div>';
+            return;
+        }
+        
+        // Create suggestion pills
+        moods.forEach(mood => {
+            const pill = document.createElement('button');
+            pill.className = 'genre-pill pill-suggestion';
+            pill.textContent = mood;
+            pill.title = `Click to add "${mood}" to mood input`;
+            
+            // Add click handler
+            pill.addEventListener('click', () => {
+                addMoodSuggestionToInput(mood);
+                pill.remove(); // Remove pill after clicking
+                updateMoodRibbonVisibility();
+            });
+            
+            moodSuggestionPills.appendChild(pill);
+        });
+        
+        updateMoodRibbonVisibility();
+    }
+
+    function addMoodSuggestionToInput(mood) {
+        const currentValue = moodInput.value.trim();
+        const currentMoods = currentValue ? currentValue.split(',').map(m => m.trim()) : [];
+        
+        // Don't add duplicates
+        if (currentMoods.some(m => m.toLowerCase() === mood.toLowerCase())) {
+            return;
+        }
+        
+        if (currentValue) {
+            moodInput.value = currentValue + ',' + mood;
+        } else {
+            moodInput.value = mood;
+        }
+        
+        // Trigger input event for any listeners
+        moodInput.dispatchEvent(new Event('input', { bubbles: true }));
+        
+        // Focus the input
+        moodInput.focus();
+    }
+
+    function updateMoodRibbonVisibility() {
+        const hasPills = moodSuggestionPills.children.length > 0;
+        const isEmpty = moodSuggestionPills.innerHTML.includes('pill-empty') ||
+                        moodSuggestionPills.innerHTML.includes('pill-error') ||
+                        moodSuggestionPills.innerHTML.includes('pill-loading');
+        
+        if (hasPills && !isEmpty) {
+            moodSuggestionsRibbon.classList.remove('hidden');
+        } else if (isEmpty) {
+            moodSuggestionsRibbon.classList.remove('hidden');
+        } else {
+            moodSuggestionsRibbon.classList.add('hidden');
+        }
+    }
+
+    // Load all data and initialize
+    async function init() {
+        await Promise.all([
+            loadAlbumCover(),
+            loadTrackStats(),
+            loadTrack()
+        ]);
+        await initAutocomplete();
+
+        // Set up form submission
+        tagForm.addEventListener('submit', saveTrack);
+        
+        // Set up mood input focus listener (first focus only)
+        moodInput.addEventListener('focus', () => {
+            if (!hasTriggeredMoodAnalysis) {
+                hasTriggeredMoodAnalysis = true;
+                startMoodAnalysis();
+            }
+        });
+        
+        // Set up refresh button
+        refreshMoodSuggestionsBtn.addEventListener('click', startMoodAnalysis);
+    }
+
+    init();
+</script>
+{% endblock %}

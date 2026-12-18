@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <button id="refresh-list" class="toolbar-button secondary">Refresh</button>
+            <button id="apply-manual" class="toolbar-button primary">Apply</button>
+        </div>
+        <div id="cache-info" class="cache-info"></div>
+    </div>
+
+    <div id="untagged-list"></div>
+
+    <div class="flex gap-4 items-center mt-4">
+        <button id="load-more" class="button hidden">Load More</button>
+        <span id="progress-info"></span>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, formatTimestamp, setupGenreAutocomplete } from '/static/app.js';
+
+    const PAGE_SIZE = 50;
+    let currentOffset = 0;
+    let totalAlbums = 0;
+    let isLoading = false;
+    let hasMore = true;
+
+    // Helper: yield control every N items to keep UI responsive
+    function yieldToMain(deadline = 16) {
+        return new Promise(resolve => setTimeout(resolve, 0));
+    }
+
+    function normalizeGenreString(value) {
+        return value.split(',').map(s => s.trim()).filter(s => s).join(',');
+    }
+
+    async function fetchAlbumCoverUrl(artist, albumFolder) {
+        try {
+            let albumName = albumFolder;
+            const yearMatch = albumFolder.match(/^\d{4}\s+-\s+(.*)/);
+            if (yearMatch) albumName = yearMatch[1];
+            const params = new URLSearchParams({ artist, album: albumName });
+            const response = await fetch(`/api/album_cover?${params.toString()}`);
+            if (response.ok) return response.url;
+        } catch (err) {
+            console.warn(`Could not load cover for ${artist} - ${albumFolder}`);
+        }
+        return null;
+    }
+
+    async function loadPage(offset, append = false) {
+        if (isLoading) return;
+        isLoading = true;
+        const loadMoreBtn = document.getElementById('load-more');
+        loadMoreBtn.disabled = true;
+
+        try {
+            const url = `/api/untagged?offset=${offset}&limit=${PAGE_SIZE}`;
+            const data = await fetchJSON(url);
+
+            totalAlbums = data.total;
+            const albums = data.albums;
+
+            const container = document.getElementById('untagged-list');
+            if (!append) {
+                container.innerHTML = '';
+                currentOffset = 0;
+            }
+
+            // Use a DocumentFragment for batch insertion
+            const fragment = document.createDocumentFragment();
+
+            // Process albums in chunks of 5 to avoid blocking
+            const CHUNK_SIZE = 5;
+            for (let i = 0; i < albums.length; i += CHUNK_SIZE) {
+                const chunk = albums.slice(i, i + CHUNK_SIZE);
+
+                // Build DOM for this chunk
+                for (const album of chunk) {
+                    const div = document.createElement('div');
+                    const searchQuery = encodeURIComponent(`${album.artist} ${album.album_folder} music genre`);
+                    const googleSearchUrl = `https://www.google.com/search?q=${searchQuery}`;
+                    const safeArtist = album.artist.replace(/"/g, '&quot;');
+                    const safeAlbum = album.album_folder.replace(/"/g, '&quot;');
+
+                    div.innerHTML = `
+                        <div class="album-card">
+                            <div class="album-media-section">
+                                <img class="album-cover" 
+                                    data-src="${escapeHtml(album.artist)}|${escapeHtml(album.album_folder)}" 
+                                    src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' viewBox='0 0 24 24' fill='%23666'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E" 
+                                    alt="Cover"
+                                    loading="lazy">
+                                <div class="media-info">
+                                    <div class="album-title-line">
+                                        <strong>${escapeHtml(album.artist)} - ${escapeHtml(album.album_folder)}</strong>
+                                        <span class="google-search-icon" title="Search Google for genre hints" data-search-url="${googleSearchUrl}">🔍</span>
+                                    </div>
+                                    <div class="audio-wrapper">
+                                        ${album.first_track ? `<audio controls src="/music/${encodeURIComponent(album.artist)}/${encodeURIComponent(album.album_folder)}/${encodeURIComponent(album.first_track)}"></audio>` : ''}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="album-genre-section">
+                                <input type="text" 
+                                    data-artist="${safeArtist}" 
+                                    data-album="${safeAlbum}" 
+                                    placeholder="rock, metal, jazz" 
+                                    class="genre-input form-input" 
+                                    autocomplete="off"
+                                    data-autocomplete-initialized="false">
+                            </div>
+                        </div>
+                    `;
+                    fragment.appendChild(div);
+
+                    // Lazy cover loading (unchanged)
+                    const img = div.querySelector('.album-cover');
+                    const [artist, albumFolder] = img.dataset.src.split('|');
+                    fetchAlbumCoverUrl(artist, albumFolder).then(url => {
+                        if (url) img.src = url;
+                    });
+
+                    // Lazy autocomplete: only initialize when input is focused
+                    const input = div.querySelector('.genre-input');
+                    input.addEventListener('focus', function onFocus() {
+                        if (this.dataset.autocompleteInitialized === 'false') {
+                            setupGenreAutocomplete(this);
+                            this.dataset.autocompleteInitialized = 'true';
+                        }
+                        this.removeEventListener('focus', onFocus);
+                    }, { once: true });
+
+                    input.addEventListener('blur', () => {
+                        input.value = normalizeGenreString(input.value);
+                    });
+
+                    const searchIcon = div.querySelector('.google-search-icon');
+                    searchIcon.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        window.open(searchIcon.dataset.searchUrl, '_blank');
+                    });
+                }
+
+                // Yield to the main thread every chunk
+                await yieldToMain();
+            }
+
+            container.appendChild(fragment);
+            currentOffset += albums.length;
+            hasMore = currentOffset < totalAlbums;
+
+            document.getElementById('load-more').classList.toggle('hidden', !hasMore);
+            document.getElementById('progress-info').textContent =
+                `Showing ${currentOffset} of ${totalAlbums} albums`;
+            document.getElementById('cache-info').textContent =
+                `Updated on: ${formatTimestamp(data.cache_timestamp)}`;
+
+        } catch (err) {
+            alert('Error loading untagged albums: ' + err.message);
+        } finally {
+            isLoading = false;
+            loadMoreBtn.disabled = false;
+        }
+    }
+
+    async function refreshCacheAndReload() {
+        try {
+            await fetch('/api/untagged?force=true');
+            setTimeout(() => loadPage(0, false), 500);
+        } catch (err) {
+            alert('Refresh failed: ' + err.message);
+        }
+    }
+
+    document.getElementById('refresh-list').addEventListener('click', refreshCacheAndReload);
+    document.getElementById('load-more').addEventListener('click', () => loadPage(currentOffset, true));
+    document.getElementById('apply-manual').addEventListener('click', async () => {
+        const inputs = document.querySelectorAll('.genre-input');
+        let applied = 0;
+        for (const input of inputs) {
+            const artist = input.dataset.artist;
+            const album = input.dataset.album;
+            const genres = normalizeGenreString(input.value);
+            if (!genres) continue;
+            try {
+                await fetch('/api/manual_tag', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ artist, album, genres })
+                });
+                applied++;
+            } catch (err) {
+                console.error('Failed to tag', artist, album, err);
+            }
+        }
+        alert(`Applied tags to ${applied} albums. Refreshing list...`);
+        await fetch('/api/untagged?force=true');
+        setTimeout(() => loadPage(0, false), 800);
+    });
+
+    // Start initial load
+    loadPage(0, false);
+</script>
+{% endblock %}

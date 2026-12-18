@@ -1,0 +1,343 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <a href="/genres/search" class="toolbar-button secondary">Search</a>
+            <button id="refresh-stats" class="toolbar-button secondary">Refresh</button>
+            <a href="/genres/canon" class="toolbar-button secondary">Canon</a>
+        </div>
+        <div id="cache-info" class="cache-info"></div>
+    </div>
+
+
+    <div class="filters-panel">
+        <div class="filter-row flex gap-4">
+            <div class="filter-group">
+                <label>Genre set</label>
+                <select id="membership-filter" class="filter-select">
+                    <option value="master">📋 In master list</option>
+                    <option value="not_master">➕ Not in master list</option>
+                    <option value="unmatched">🏷️ Unmatched tags (last scan)</option>
+                </select>
+            </div>
+            <div class="filter-group" id="count-filter-group">
+                <label>Track count</label>
+                <div class="count-filter-controls flex gap-2">
+                    <select id="count-operator" class="filter-select small">
+                        <option value="gt">&gt;</option>
+                        <option value="lt">&lt;</option>
+                    </select>
+                    <input type="number" id="count-threshold" value="100" step="1" class="filter-input">
+                </div>
+            </div>
+            <div class="filter-group">
+                <label>Sort by</label>
+                <select id="sort-by" class="filter-select">
+                    <option value="count-desc">Count ▼</option>
+                    <option value="count-asc">Count ▲</option>
+                    <option value="name-asc">Name A–Z</option>
+                    <option value="name-desc">Name Z–A</option>
+                </select>
+            </div>
+        </div>
+        <div class="filter-row">
+            <div class="filter-group full-width">
+                <label>Filter by name</label>
+                <input type="text" id="genre-text-filter" placeholder="e.g., rock, metal, jazz" class="filter-input">
+            </div>
+        </div>
+        <div class="filter-actions flex justify-between items-center mt-4">
+            <span id="result-count" class="result-count"></span>
+            <button id="reset-filters" class="button small secondary">Reset Filters</button>
+        </div>
+    </div>
+
+    <div id="filtered-genre-list" class="genre-pill-container">
+        <p>Loading genres...</p>
+    </div>
+
+    <div class="download-master mt-4">
+        <a href="/api/genre/master_list/download" class="button secondary">⬇️ Download Master List</a>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, formatTimestamp } from '/static/app.js';
+
+    let statsData = null;
+    let unmatchedData = { unmatched: [], timestamp: null };
+    let allGenresMap = new Map();
+    let masterGenresSet = new Set();
+
+    const membershipFilter = document.getElementById('membership-filter');
+    const countOperator = document.getElementById('count-operator');
+    const countThreshold = document.getElementById('count-threshold');
+    const sortBy = document.getElementById('sort-by');
+    const textFilter = document.getElementById('genre-text-filter');
+    const countFilterGroup = document.getElementById('count-filter-group');
+    const genreListContainer = document.getElementById('filtered-genre-list');
+    const refreshBtn = document.getElementById('refresh-stats');
+    const resetBtn = document.getElementById('reset-filters');
+    const cacheInfoSpan = document.getElementById('cache-info');
+    const resultCountSpan = document.getElementById('result-count');
+
+    function getFiltersFromURL() {
+        const params = new URLSearchParams(window.location.search);
+        return {
+            membership: params.get('membership') || 'master',
+            operator: params.get('operator') || 'gt',
+            threshold: params.has('threshold') ? parseInt(params.get('threshold'), 10) : 100,
+            sort: params.get('sort') || 'count-desc',
+            search: params.get('search') || ''
+        };
+    }
+
+    function updateURL(filters) {
+        const params = new URLSearchParams();
+        params.set('membership', filters.membership);
+        params.set('operator', filters.operator);
+        params.set('threshold', filters.threshold);
+        params.set('sort', filters.sort);
+        if (filters.search) params.set('search', filters.search);
+        window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+    }
+
+    function loadUIFromURL() {
+        const f = getFiltersFromURL();
+        membershipFilter.value = f.membership;
+        countOperator.value = f.operator;
+        countThreshold.value = f.threshold;
+        sortBy.value = f.sort;
+        textFilter.value = f.search;
+        toggleCountFilter(f.membership === 'unmatched');
+    }
+
+    function getCurrentFilters() {
+        return {
+            membership: membershipFilter.value,
+            operator: countOperator.value,
+            threshold: parseInt(countThreshold.value, 10) || 0,
+            sort: sortBy.value,
+            search: textFilter.value.trim()
+        };
+    }
+
+    function toggleCountFilter(disabled) {
+        countOperator.disabled = disabled;
+        countThreshold.disabled = disabled;
+        countFilterGroup.style.opacity = disabled ? '0.6' : '1';
+    }
+
+    async function loadMasterList() {
+        try {
+            const res = await fetch('/api/master_list');
+            const data = await res.json();
+            masterGenresSet.clear();
+            (data.master_genres || []).forEach(g => masterGenresSet.add(g.toLowerCase()));
+            return true;
+        } catch (err) {
+            console.error('Failed to load master list:', err);
+            return false;
+        }
+    }
+
+    async function loadAllData() {
+        try {
+            await loadMasterList();
+            const [statsRes, unmatchedRes] = await Promise.all([
+                fetch('/api/genre_stats'),
+                fetch('/api/unmatched_tags_cache')
+            ]);
+            if (!statsRes.ok) throw new Error(`HTTP ${statsRes.status}`);
+            statsData = await statsRes.json();
+            unmatchedData = await unmatchedRes.json();
+
+            allGenresMap.clear();
+            if (statsData.genre_counts) {
+                for (const [genre, count] of Object.entries(statsData.genre_counts)) {
+                    allGenresMap.set(genre.toLowerCase(), { name: genre, count });
+                }
+            }
+
+            // Stats are now in the modal, no need to update DOM elements here
+
+            cacheInfoSpan.innerText = `updated on: ${formatTimestamp(statsData.cached_at)}`;
+            renderFilteredGenres();
+        } catch (err) {
+            console.error(err);
+            genreListContainer.innerHTML = `<p class="error-message">⚠️ Failed to load stats: ${escapeHtml(err.message)}<br>Click "Refresh Stats" to generate cache.</p>`;
+            cacheInfoSpan.innerText = 'Cache unavailable';
+        }
+    }
+
+    function getBaseItems(membership) {
+        if (membership === 'master') {
+            const items = [];
+            for (const [lower, info] of allGenresMap.entries()) {
+                if (masterGenresSet.has(lower)) {
+                    items.push({ name: info.name, count: info.count, inMaster: true });
+                }
+            }
+            return items;
+        } else if (membership === 'not_master') {
+            const items = [];
+            for (const [lower, info] of allGenresMap.entries()) {
+                if (!masterGenresSet.has(lower)) {
+                    items.push({ name: info.name, count: info.count, inMaster: false });
+                }
+            }
+            return items;
+        } else {
+            return (unmatchedData.unmatched || []).map(tag => {
+                const lowerTag = tag.toLowerCase();
+                const existing = allGenresMap.get(lowerTag);
+                return {
+                    name: tag,
+                    count: existing ? existing.count : 0,
+                    inMaster: masterGenresSet.has(lowerTag)
+                };
+            });
+        }
+    }
+
+    function filterItems(items, filters) {
+        let filtered = [...items];
+
+        if (filters.membership !== 'unmatched' && !isNaN(filters.threshold)) {
+            const thresh = filters.threshold;
+            filtered = filtered.filter(item =>
+                filters.operator === 'gt' ? item.count > thresh : item.count < thresh
+            );
+        }
+
+        const searchTerm = filters.search.toLowerCase();
+        if (searchTerm) {
+            filtered = filtered.filter(item => item.name.toLowerCase().includes(searchTerm));
+        }
+
+        switch (filters.sort) {
+            case 'count-asc':
+                filtered.sort((a, b) => a.count - b.count || a.name.localeCompare(b.name));
+                break;
+            case 'name-asc':
+                filtered.sort((a, b) => a.name.localeCompare(b.name));
+                break;
+            case 'name-desc':
+                filtered.sort((a, b) => b.name.localeCompare(a.name));
+                break;
+            default:
+                filtered.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        }
+
+        return filtered;
+    }
+
+    async function handlePillClick(genreName, inMaster) {
+        if (inMaster) {
+            window.location.href = `/genre/edit/${encodeURIComponent(genreName)}`;
+        } else {
+            if (!confirm(`Add "${genreName}" to the master genre list?`)) return;
+            try {
+                const res = await fetch('/api/genre/add_to_list', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ genre: genreName })
+                });
+                if (!res.ok) throw new Error(await res.text());
+                const result = await res.json();
+                alert(result.message || 'Added successfully');
+                await loadAllData();
+            } catch (err) {
+                alert('Failed to add genre: ' + err.message);
+            }
+        }
+    }
+
+    function renderFilteredGenres() {
+        if (!statsData) {
+            genreListContainer.innerHTML = '<p>Loading genre data...</p>';
+            return;
+        }
+
+        const filters = getCurrentFilters();
+        const baseItems = getBaseItems(filters.membership);
+        const filtered = filterItems(baseItems, filters);
+
+        resultCountSpan.innerText = `${filtered.length} genre${filtered.length !== 1 ? 's' : ''}`;
+
+        if (filtered.length === 0) {
+            genreListContainer.innerHTML = '<p class="no-results">✨ No genres match the current filters.</p>';
+            return;
+        }
+
+        let html = '';
+        for (const item of filtered) {
+            const countDisplay = item.count > 0 ? item.count : '—';
+            html += `<div class="genre-pill-wrapper">`;
+            html += `<div class="genre-pill" data-genre="${escapeHtml(item.name)}" data-inmaster="${item.inMaster}" style="cursor: pointer;">`;
+            html += `${escapeHtml(item.name)} <span class="pill-count">${countDisplay}</span>`;
+            html += `</div></div>`;
+        }
+        genreListContainer.innerHTML = html;
+
+        document.querySelectorAll('.genre-pill').forEach(pill => {
+            pill.addEventListener('click', (e) => {
+                e.preventDefault();
+                const genre = pill.getAttribute('data-genre');
+                const inMaster = pill.getAttribute('data-inmaster') === 'true';
+                handlePillClick(genre, inMaster);
+            });
+        });
+    }
+
+    function applyFiltersAndSync() {
+        const filters = getCurrentFilters();
+        updateURL(filters);
+        renderFilteredGenres();
+    }
+
+    function resetFilters() {
+        membershipFilter.value = 'master';
+        countOperator.value = 'gt';
+        countThreshold.value = 100;
+        sortBy.value = 'count-desc';
+        textFilter.value = '';
+        toggleCountFilter(false);
+        applyFiltersAndSync();
+    }
+
+    membershipFilter.addEventListener('change', () => {
+        toggleCountFilter(membershipFilter.value === 'unmatched');
+        applyFiltersAndSync();
+    });
+    countOperator.addEventListener('change', applyFiltersAndSync);
+    countThreshold.addEventListener('input', applyFiltersAndSync);
+    sortBy.addEventListener('change', applyFiltersAndSync);
+    textFilter.addEventListener('input', applyFiltersAndSync);
+    resetBtn.addEventListener('click', resetFilters);
+
+    refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = 'Refreshing...';
+        try {
+            const res = await fetch('/api/refresh_stats', { method: 'POST' });
+            if (!res.ok) throw new Error(await res.text());
+            setTimeout(async () => {
+                await loadAllData();
+                alert('Genre statistics refresh completed.');
+            }, 2000);
+        } catch (err) {
+            alert('Failed to start refresh: ' + err.message);
+        } finally {
+            refreshBtn.disabled = false;
+            refreshBtn.textContent = '⟳ Refresh Stats';
+        }
+    });
+
+    loadUIFromURL();
+    loadAllData();
+</script>
+{% endblock %}

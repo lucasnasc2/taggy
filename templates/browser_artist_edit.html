@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <!-- Artist Header with Photo and Name -->
+    <div class="artist-header">
+        <div id="artist-photo" class="artist-photo initials">
+            <!-- Photo or initials will be loaded by JavaScript -->
+        </div>
+        <div class="artist-name">{{ artist }}</div>
+    </div>
+
+    <!-- Bulk Edit Form -->
+    <form id="bulk-update-form">
+        <div class="form-group">
+            <label for="bulk-genre">Genre (comma separated):</label>
+            <input type="text" id="bulk-genre" placeholder="e.g. rock, alternative" class="form-input">
+        </div>
+        
+        <div class="form-group">
+            <label for="bulk-mood">Mood:</label>
+            <input type="text" id="bulk-mood" placeholder="e.g. energetic, melancholic" class="form-input">
+        </div>
+        
+        <div class="flex gap-2 mt-4">
+            <button type="submit" class="button">Save Changes</button>
+            <a href="/browser/artist/{{ artist }}" class="button secondary">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, setupGenreAutocomplete } from '/static/app.js';
+
+    const artistPhoto = document.getElementById('artist-photo');
+    const bulkGenre = document.getElementById('bulk-genre');
+    const bulkMood = document.getElementById('bulk-mood');
+    const bulkForm = document.getElementById('bulk-update-form');
+
+    async function loadArtistInfo() {
+        try {
+            // Load Navidrome artist info for photo only
+            const navidromeData = await fetchJSON(`/api/navidrome/artist/${encodeURIComponent('{{ artist }}')}/info`);
+            
+            // Update artist photo
+            if (navidromeData.success && navidromeData.photo_url) {
+                artistPhoto.className = 'artist-photo';
+                artistPhoto.innerHTML = `<img src="${navidromeData.photo_url}" alt="${escapeHtml(navidromeData.artist)}">`;
+            } else {
+                // Show initials as fallback
+                artistPhoto.className = 'artist-photo initials';
+                artistPhoto.textContent = navidromeData.initials || '??';
+            }
+        } catch (e) {
+            console.error('Failed to load Navidrome artist info:', e);
+            // Fallback to initials
+            artistPhoto.className = 'artist-photo initials';
+            artistPhoto.textContent = '{{ artist }}'.substring(0, 2).toUpperCase() || '??';
+        }
+    }
+
+    async function loadArtistSummary() {
+        try {
+            // Load current genre and mood from local files via Flask API
+            const data = await fetchJSON(`/api/artist/${encodeURIComponent('{{ artist }}')}/summary`);
+            if (!data.success) return;
+            
+            // Set current genres in form
+            if (data.genres && data.genres.length > 0) {
+                bulkGenre.value = data.genres.join(', ');
+            }
+            
+            // Set current moods in form
+            if (data.moods && data.moods.length > 0) {
+                bulkMood.value = data.moods.join(', ');
+            }
+            
+        } catch (e) {
+            console.error('Failed to load artist summary:', e);
+        }
+    }
+
+    // Load master genres for autocomplete
+    async function loadMasterGenres() {
+        try {
+            const data = await fetchJSON('/api/master_list');
+            return data.master_genres || [];
+        } catch (err) {
+            console.error('Failed to load master genres:', err);
+            return [];
+        }
+    }
+
+    // Initialize autocomplete after page loads
+    async function initAutocomplete() {
+        const masterGenres = await loadMasterGenres();
+        if (masterGenres.length > 0) {
+            setupGenreAutocomplete(bulkGenre, masterGenres);
+        } else {
+            // Fallback to API-based autocomplete
+            setupGenreAutocomplete(bulkGenre);
+        }
+    }
+
+    async function bulkUpdate(e) {
+        e.preventDefault();
+        
+        const genre = bulkGenre.value.trim();
+        const mood = bulkMood.value.trim();
+        const updates = {};
+        
+        if (genre) updates.genre = genre;
+        if (mood) updates.mood = mood;
+        
+        if (Object.keys(updates).length === 0) {
+            alert('No fields to update');
+            return;
+        }
+        
+        try {
+            const res = await fetch('/api/bulk_update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    path: '{{ artist }}', 
+                    updates 
+                })
+            });
+            
+            const data = await res.json();
+            if (data.error) {
+                alert('Error: ' + data.error);
+            } else {
+                alert('Bulk update completed');
+                // Redirect back to artist view page
+                window.location.href = `/browser/artist/{{ artist }}`;
+            }
+        } catch (error) {
+            alert('Error saving changes: ' + error.message);
+        }
+    }
+
+    // Load all data and initialize
+    async function init() {
+        await Promise.all([
+            loadArtistInfo(),
+            loadArtistSummary()
+        ]);
+        await initAutocomplete();
+        
+        // Set up form submission
+        bulkForm.addEventListener('submit', bulkUpdate);
+    }
+
+    init();
+</script>
+{% endblock %}

@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <!-- Album Header with Cover and Name -->
+    <div class="artist-header">
+        <div id="album-cover" class="artist-photo initials">
+            <!-- Cover or initials will be loaded by JavaScript -->
+        </div>
+        <div class="album-info">
+            <div class="album-name">{{ album }}</div>
+            <div class="artist-name">by <a href="/browser/artist/{{ artist|urlencode }}">{{ artist }}</a></div>
+        </div>
+    </div>
+
+    <!-- Stats Ribbon -->
+    <div id="stats-ribbon" class="ribbon stats">
+        <div class="stat-item">
+            <span id="track-count">0</span> Tracks
+        </div>
+        <span class="stat-separator">·</span>
+        <div class="stat-item">
+            <span id="play-count">0</span> Plays
+        </div>
+        <span class="stat-separator">·</span>
+        <div class="stat-item">
+            <span id="year">-</span>
+        </div>
+    </div>
+
+    <!-- Genre Ribbon -->
+    <div id="genre-ribbon" class="ribbon genres" style="display: none;">
+        <!-- Genre pills will be loaded by JavaScript -->
+    </div>
+
+    <!-- Edit Button -->
+    <div class="edit-button-container">
+        <a href="/browser/album/edit/{{ artist }}/{{ album }}" class="">Edit Album</a>
+    </div>
+
+    <!-- Track List -->
+    <div id="browser-content" class="file-list">
+        <p>Loading tracks...</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml } from '/static/app.js';
+
+    const container = document.getElementById('browser-content');
+    const albumCover = document.getElementById('album-cover');
+    const statsRibbon = document.getElementById('stats-ribbon');
+    const genreRibbon = document.getElementById('genre-ribbon');
+    const trackCount = document.getElementById('track-count');
+    const playCount = document.getElementById('play-count');
+    const yearElement = document.getElementById('year');
+
+    async function loadAlbumCover() {
+        try {
+            // Load album cover from Navidrome
+            const coverUrl = `/api/album_cover?artist=${encodeURIComponent('{{ artist }}')}&album=${encodeURIComponent('{{ album }}')}`;
+            const response = await fetch(coverUrl);
+            
+            if (response.ok) {
+                albumCover.className = 'artist-photo';
+                albumCover.innerHTML = `<img src="${coverUrl}" alt="${escapeHtml('{{ album }}')}">`;
+            } else {
+                // Show initials as fallback
+                albumCover.className = 'artist-photo initials';
+                albumCover.textContent = '{{ album }}'.substring(0, 2).toUpperCase() || '??';
+            }
+        } catch (e) {
+            console.error('Failed to load album cover:', e);
+            // Fallback to initials
+            albumCover.className = 'artist-photo initials';
+            albumCover.textContent = '{{ album }}'.substring(0, 2).toUpperCase() || '??';
+        }
+    }
+
+    async function loadAlbumInfo() {
+        try {
+            // Load album summary for stats and genres
+            const data = await fetchJSON(`/api/summary?path=${encodeURIComponent('{{ artist }}/{{ album }}')}`);
+            if (data.error) {
+                console.warn('No album summary data available');
+                return;
+            }
+            
+            const summary = data.summary;
+            
+            // Update track count
+            if (summary.track_count !== undefined) {
+                trackCount.textContent = summary.track_count;
+            }
+            
+            // Update play count (if available from Navidrome)
+            // For now, we'll use a placeholder or fetch from Navidrome if needed
+            // playCount.textContent = summary.play_count || 0;
+            
+            // Update year
+            if (summary.years && summary.years.length > 0) {
+                yearElement.textContent = summary.years[0];
+            }
+            
+            // Update genre ribbon
+            if (summary.genres && summary.genres.length > 0) {
+                genreRibbon.style.display = 'flex';
+                genreRibbon.innerHTML = '';
+                summary.genres.forEach(genre => {
+                    const encoded = encodeURIComponent(genre);
+                    const pill = document.createElement('a');
+                    pill.href = `/genre/edit/${encoded}`;
+                    pill.className = 'genre-pill';
+                    pill.textContent = escapeHtml(genre);
+                    genreRibbon.appendChild(pill);
+                });
+            }
+            
+        } catch (e) {
+            console.error('Failed to load album info:', e);
+        }
+    }
+
+    async function loadTracks() {
+        try {
+            const data = await fetchJSON(`/api/browse?path=${encodeURIComponent('{{ artist }}/{{ album }}')}`);
+            container.innerHTML = '';
+            
+            // Count tracks
+            let trackCounter = 0;
+            
+            for (const item of data.items) {
+                if (item.type === 'file') {
+                    trackCounter++;
+                    const div = document.createElement('div');
+                    div.className = 'file-item file';
+                    div.setAttribute('role', 'button');
+                    div.setAttribute('tabindex', '0');
+                    div.innerHTML = escapeHtml(item.name);
+                    div.addEventListener('click', () => {
+                        window.location.href = `/browser/track/${encodeURIComponent('{{ artist }}')}/${encodeURIComponent('{{ album }}')}/${encodeURIComponent(item.name)}`;
+                    });
+                    div.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            div.click();
+                        }
+                    });
+                    container.appendChild(div);
+                }
+            }
+            
+            // Update track count from actual loaded tracks if summary didn't provide it
+            if (trackCounter > 0 && trackCount.textContent === '0') {
+                trackCount.textContent = trackCounter;
+            }
+            
+        } catch (e) {
+            container.innerHTML = '<p>Error loading tracks</p>';
+            console.error(e);
+        }
+    }
+
+    // Load all data
+    async function loadAllData() {
+        await Promise.all([
+            loadAlbumCover(),
+            loadAlbumInfo(),
+            loadTracks()
+        ]);
+    }
+
+    loadAllData();
+</script>
+{% endblock %}

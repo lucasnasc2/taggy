@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <button id="refresh-all-stats" class="toolbar-button secondary">Refresh</button>
+        </div>
+        <div id="cache-info" class="cache-info"></div>
+    </div>
+    
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-label">Total Tracks</div>
+            <div class="stat-value" id="total-tracks">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Total Albums</div>
+            <div class="stat-value" id="total-albums">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Unique Genres</div>
+            <div class="stat-value" id="unique-genres">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Tracks w/o Genre</div>
+            <div class="stat-value" id="tracks-no-genre">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Unique Moods</div>
+            <div class="stat-value" id="unique-moods">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Tracks w/o Mood</div>
+            <div class="stat-value" id="tracks-no-mood">—</div>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON } from '/static/app.js';
+
+    async function loadAllStats() {
+        try {
+            // Load genre stats
+            const genreRes = await fetch('/api/genre_stats');
+            if (genreRes.ok) {
+                const genreData = await genreRes.json();
+                
+                // Update overview with genre data
+                document.getElementById('total-tracks').textContent = genreData.total_tracks ?? '—';
+                document.getElementById('total-albums').textContent = genreData.total_albums ?? '—';
+                document.getElementById('unique-genres').textContent = genreData.unique_genres ?? '—';
+                document.getElementById('tracks-no-genre').textContent = genreData.tracks_without_genre ?? '—';
+            }
+            
+            // Load mood stats
+            const moodRes = await fetch('/api/mood_stats');
+            if (moodRes.ok) {
+                const moodData = await moodRes.json();
+                
+                // Update overview with mood data
+                document.getElementById('unique-moods').textContent = moodData.unique_moods ?? '—';
+                document.getElementById('tracks-no-mood').textContent = moodData.tracks_without_mood ?? '—';
+            }
+            
+        } catch (err) {
+            console.error('Failed to load stats:', err);
+        }
+    }
+    
+    async function refreshAllStats() {
+        const refreshBtn = document.getElementById('refresh-all-stats');
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = 'Refreshing...';
+        try {
+            // Trigger both refreshes
+            await Promise.all([
+                fetch('/api/refresh_stats', { method: 'POST' }),
+                fetch('/api/refresh_mood_stats', { method: 'POST' })
+            ]);
+            
+            // Wait a bit then reload
+            setTimeout(() => {
+                loadAllStats();
+                refreshBtn.disabled = false;
+                refreshBtn.textContent = '⟳ Refresh';
+            }, 2000);
+        } catch (err) {
+            console.error('Failed to refresh stats:', err);
+            refreshBtn.disabled = false;
+            refreshBtn.textContent = '⟳ Refresh';
+        }
+    }
+    
+    // Event listeners
+    document.addEventListener('DOMContentLoaded', () => {
+        const refreshBtn = document.getElementById('refresh-all-stats');
+        refreshBtn.addEventListener('click', refreshAllStats);
+        
+        // Load stats on page load
+        loadAllStats();
+    });
+</script>
+{% endblock %}

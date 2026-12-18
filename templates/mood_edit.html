@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <a id="search-link" href="#" class="toolbar-button secondary">Search</a>
+            <a href="/moods" class="toolbar-button secondary">Back</a>
+        </div>
+        <div id="master-status" class="cache-info">Loading statistics...</div>
+    </div>
+    <div class="genre-pill-container suggestion-pills" style="width: 100%;">
+        <div class="genre-pill pill-empty" style="width: 70%;">{{ mood }}</div>
+    </div>
+    <div class="search-bar mb-4">
+        <input type="text" id="mood-name-input" value="{{ mood }}" placeholder="Mood name" class="form-input">
+    </div>
+
+    <div class="flex gap-2 mb-4">
+        <button id="rename-btn" class="button">Rename</button>
+        <button id="delete-btn" class="button danger">Delete</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON } from '/static/app.js';
+
+    const moodName = "{{ mood }}";
+    const moodEncoded = encodeURIComponent(moodName);
+
+    async function loadInfo() {
+        try {
+            const data = await fetchJSON(`/api/mood/${moodEncoded}`);
+            document.getElementById('master-status').innerHTML = `
+                Total tracks: ${data.count}
+            `;
+        } catch (e) {
+            document.getElementById('master-status').innerHTML = `Error loading stats`;
+        }
+    }
+
+    const renameBtn = document.getElementById('rename-btn');
+    const moodInput = document.getElementById('mood-name-input');
+    const searchBtn = document.getElementById('search-link');
+
+    searchBtn.href = `/browser/search/?q=mood:${moodEncoded}`;
+
+    function updateRenameButtonState() {
+        renameBtn.disabled = (moodInput.value.trim() === moodName);
+    }
+    moodInput.addEventListener('input', updateRenameButtonState);
+    updateRenameButtonState();
+
+    renameBtn.addEventListener('click', async () => {
+        const newName = moodInput.value.trim();
+        if (!newName) return alert('Enter a mood name');
+        if (newName === moodName) return;
+
+        try {
+            const res = await fetch('/api/mood/rename', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ old: moodName, new: newName })
+            });
+            const data = await res.json();
+            if (data.error) {
+                alert(data.error);
+            } else {
+                alert(`Mood rename started in background.`);
+                window.location.href = `/mood/edit/${encodeURIComponent(newName)}`;
+            }
+        } catch (e) {
+            alert('Error: ' + e.message);
+        }
+    });
+
+    document.getElementById('delete-btn').addEventListener('click', () => {
+        if (!confirm('Are you sure? This will permanently remove the mood from all tracks.')) return;
+        fetch('/api/mood/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mood: moodName })
+        })
+            .then(res => res.json())
+            .then(data => {
+                if (data.error) {
+                    alert(data.error);
+                } else {
+                    alert(`Mood deletion started in background.`);
+                    window.location.href = '/moods';
+                }
+            })
+            .catch(e => alert('Error: ' + e.message));
+    });
+
+    loadInfo();
+</script>
+{% endblock %}

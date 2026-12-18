@@ -1,0 +1,280 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="card">
+    <div class="auto-tagging-status-row">
+        <!-- Status Badge -->
+        <div class="status-badge" id="status-badge">auto tag</div>
+        
+        <!-- Native Toggle Switch -->
+        <label class="switch" title="Toggle automatic tagging schedule">
+            <input type="checkbox" id="schedule-toggle">
+            <span class="slider"></span>
+        </label>
+        
+        <!-- Next Run Countdown -->
+        <div class="next-run-countdown" id="next-run-countdown">
+            <span class="countdown-text">--:--:--</span>
+        </div>
+        
+        <!-- Play/Spinner Button -->
+        <button class="icon-button run-now" id="run-now-button" title="Run tagging now">
+            <span class="play-icon">▶</span>
+            <span class="spinner hidden"></span>
+        </button>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Recent Logs</h2>
+    <div id="logs-container" class="log-viewer"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml } from '/static/app.js';
+
+    let nextRunTimestamp = null;
+    let countdownInterval = null;
+    let isJobRunning = false;
+
+    async function updateNowPlaying() {
+        try {
+            const data = await fetchJSON('/api/now_playing');
+            const floatingContainer = document.getElementById('now-playing-floating-container');
+            const floatingList = document.getElementById('now-playing-floating-list');
+            const floatingLoading = document.getElementById('now-playing-floating-loading');
+            const floatingNoActivity = document.getElementById('now-playing-no-activity');
+            const spacer = document.getElementById('now-playing-spacer');
+
+            floatingLoading.classList.add('hidden');
+
+            if (!data || data.length === 0) {
+                // Hide floating container when no activity
+                floatingContainer.classList.add('hidden');
+                floatingList.classList.add('hidden');
+                floatingNoActivity.classList.remove('hidden');
+                spacer.style.height = '0';
+                return;
+            }
+
+            // Show floating container when there's activity
+            floatingNoActivity.classList.add('hidden');
+            floatingContainer.classList.remove('hidden');
+            floatingList.classList.remove('hidden');
+
+            let html = '';
+            for (const track of data) {
+                let artistName = track.artist_folder.split(' _ ')[0];
+
+                const artistLink = `/browser/artist/${encodeURIComponent(artistName)}`;
+                const albumLink = `/browser/album/${encodeURIComponent(artistName)}/${encodeURIComponent(track.album_folder)}`;
+                const trackLink = `/browser/track/${encodeURIComponent(artistName)}/${encodeURIComponent(track.album_folder)}/${encodeURIComponent(track.track_filename)}`;
+                const coverUrl = track.coverArt ? `/api/cover/${track.coverArt}` : '';
+
+                const minutesAgo = track.minutesAgo ? `${track.minutesAgo} min ago` : 'now';
+
+                html += `
+                    <div class="now-playing-item">
+                        ${coverUrl ? `<img class="now-playing-cover" src="${coverUrl}" alt="Album cover" loading="lazy">` : '<div class="now-playing-cover" style="background: var(--dark-bg);"></div>'}
+                        <div class="now-playing-info">
+                            <div class="now-playing-meta">
+                                <span class="now-playing-user">${escapeHtml(track.username)}</span>
+                                ${track.playerName ? `<span class="now-playing-player">via ${escapeHtml(track.playerName)}</span>` : ''}
+                            </div>
+                            <div class="now-playing-track">
+                                <a href="${trackLink}" title="Edit track">${escapeHtml(track.title)}</a>
+                            </div>
+                            <div class="now-playing-artist-album">
+                                <a href="${artistLink}" title="Browse artist">${escapeHtml(track.artist)}</a> • 
+                                <a href="${albumLink}" title="Browse album">${escapeHtml(track.album)}</a>
+                            </div>
+                        </div>
+                        <div class="now-playing-time">${escapeHtml(minutesAgo)}</div>
+                    </div>
+                `;
+            }
+            floatingList.innerHTML = html;
+
+            // Update spacer height to match floating container
+            if (floatingContainer.offsetHeight > 0) {
+                spacer.style.height = `${floatingContainer.offsetHeight}px`;
+            }
+        } catch (e) {
+            console.error('Failed to fetch now playing:', e);
+            document.getElementById('now-playing-floating-loading').innerText = 'Error loading now playing';
+        }
+    }
+
+    function formatCountdown(seconds) {
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor((seconds % 3600) / 60);
+        const secs = seconds % 60;
+        
+        // Format as HH:MM:SS with leading zeros
+        const pad = (num) => num.toString().padStart(2, '0');
+        if (hours > 0) {
+            return `${pad(hours)}:${pad(minutes)}:${pad(secs)}`;
+        }
+        return `${pad(minutes)}:${pad(secs)}`;
+    }
+
+    function updateCountdownDisplay() {
+        const countdownElement = document.getElementById('next-run-countdown');
+        const countdownText = countdownElement.querySelector('.countdown-text');
+        
+        if (!nextRunTimestamp) {
+            countdownText.innerText = 'Disabled';
+            return;
+        }
+        
+        const now = new Date();
+        const diff = (nextRunTimestamp - now) / 1000;
+        
+        if (diff <= 0) {
+            countdownText.innerText = 'Any moment...';
+        } else {
+            countdownText.innerText = `${formatCountdown(Math.floor(diff))}`;
+        }
+    }
+
+    async function updateStatus() {
+        try {
+            const data = await fetchJSON('/api/status');
+            
+            // Update status badge
+            const statusBadge = document.getElementById('status-badge');
+            if (data.schedule_enabled) {
+                statusBadge.className = 'status-badge scheduled';
+            } else {
+                statusBadge.className = 'status-badge disabled';
+            }
+            
+            // Update toggle switch
+            const scheduleToggle = document.getElementById('schedule-toggle');
+            scheduleToggle.checked = data.schedule_enabled;
+            
+            // Update job running state
+            isJobRunning = data.job_running;
+            const runNowButton = document.getElementById('run-now-button');
+            const playIcon = runNowButton.querySelector('.play-icon');
+            const spinner = runNowButton.querySelector('.spinner');
+            
+            if (isJobRunning) {
+                runNowButton.disabled = true;
+                playIcon.classList.add('hidden');
+                spinner.classList.remove('hidden');
+            } else {
+                runNowButton.disabled = false;
+                playIcon.classList.remove('hidden');
+                spinner.classList.add('hidden');
+            }
+            
+            // Update next run countdown
+            if (data.schedule_enabled && data.next_run) {
+                nextRunTimestamp = new Date(data.next_run);
+                if (!countdownInterval) {
+                    countdownInterval = setInterval(updateCountdownDisplay, 1000);
+                }
+                updateCountdownDisplay();
+            } else {
+                nextRunTimestamp = null;
+                if (countdownInterval) {
+                    clearInterval(countdownInterval);
+                    countdownInterval = null;
+                }
+                const countdownText = document.querySelector('#next-run-countdown .countdown-text');
+                if (isJobRunning) {
+                    countdownText.innerText = 'Running';
+                } else {
+                    countdownText.innerText = '--:--:--';
+                }
+            }
+        } catch (error) {
+            console.error('Failed to update status:', error);
+        }
+    }
+
+    async function loadLogs() {
+        const data = await fetchJSON('/api/logs');
+        const logsDiv = document.getElementById('logs-container');
+        logsDiv.innerHTML = data.logs.map(line => `<div>${escapeHtml(line)}</div>`).join('');
+    }
+
+    // Event listeners for new elements
+    document.addEventListener('DOMContentLoaded', () => {
+        // Schedule toggle handler
+        const scheduleToggle = document.getElementById('schedule-toggle');
+        scheduleToggle.addEventListener('change', async () => {
+            const enable = scheduleToggle.checked;
+            await fetch('/api/toggle_schedule', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enable })
+            });
+            updateStatus();
+        });
+        
+        // Run now button handler
+        const runNowButton = document.getElementById('run-now-button');
+        runNowButton.addEventListener('click', async () => {
+            if (isJobRunning) return;
+            
+            try {
+                const response = await fetch('/api/run_now', { method: 'POST' });
+                if (response.ok) {
+                    // Update UI immediately to show spinner
+                    isJobRunning = true;
+                    runNowButton.disabled = true;
+                    const playIcon = runNowButton.querySelector('.play-icon');
+                    const spinner = runNowButton.querySelector('.spinner');
+                    playIcon.classList.add('hidden');
+                    spinner.classList.remove('hidden');
+                    
+                    // Update countdown to show "Running..."
+                    const countdownText = document.querySelector('#next-run-countdown .countdown-text');
+                    countdownText.innerText = 'Running...';
+                    
+                    // Status will be updated by the next poll
+                } else {
+                    alert('Failed to start tagging job');
+                }
+            } catch (error) {
+                console.error('Failed to start job:', error);
+                alert('Error starting tagging job');
+            }
+        });
+        
+        // Add close button functionality
+        const closeButton = document.getElementById('now-playing-close');
+        if (closeButton) {
+            closeButton.addEventListener('click', () => {
+                const floatingContainer = document.getElementById('now-playing-floating-container');
+                const spacer = document.getElementById('now-playing-spacer');
+                floatingContainer.classList.add('hidden');
+                spacer.style.height = '0';
+            });
+        }
+        
+        // Handle window resize to update spacer height
+        window.addEventListener('resize', () => {
+            const floatingContainer = document.getElementById('now-playing-floating-container');
+            const spacer = document.getElementById('now-playing-spacer');
+            if (!floatingContainer.classList.contains('hidden') && floatingContainer.offsetHeight > 0) {
+                spacer.style.height = `${floatingContainer.offsetHeight}px`;
+            }
+        });
+        
+        // Start polling
+        setInterval(updateStatus, 5000);
+        setInterval(loadLogs, 5000);
+        setInterval(updateNowPlaying, 30000);
+        
+        // Initial load
+        updateStatus();
+        loadLogs();
+        updateNowPlaying();
+    });
+</script>
+{% endblock %}

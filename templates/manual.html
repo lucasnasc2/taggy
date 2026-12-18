@@ -1,0 +1,531 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <button id="refresh-list" class="toolbar-button secondary">Refresh Cache</button>
+            <button id="undo-btn" class="toolbar-button secondary" disabled>Undo (0s)</button>
+        </div>
+        <div id="cache-info" class="cache-info"></div>
+        <span id="progress-info" class="progress-info">Loading...</span>
+    </div>
+
+    <div class="tinder-container">
+        <!-- Current album card -->
+        <div id="album-card" class="tinder-card hidden">
+            <div class="album-media-section">
+                <!-- Cover container with click-to-search functionality -->
+                <div class="cover-container">
+                    <img class="album-cover tinder-cover" 
+                        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 24 24' fill='%23666'%3E%3Cpath d='M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'/%3E%3C/svg%3E" 
+                        alt="Cover"
+                        loading="lazy">
+                    <div class="cover-overlay">
+                        <span class="search-icon" title="Search Google for genre hints">🔍</span>
+                    </div>
+                </div>
+                
+                <!-- Album info - separate artist and album -->
+                <div class="album-info">
+                    <div class="artist-name" id="artist-name">Artist Name</div>
+                    <div class="album-name" id="album-name" title="Album Name">Album Name</div>
+                </div>
+                
+                <!-- Audio player -->
+                <div class="audio-wrapper">
+                    <audio id="audio-player" controls></audio>
+                </div>
+            </div>
+            <div class="album-genre-section">
+                <!-- AI Genre Suggestions Ribbon -->
+                <div id="ai-suggestions-ribbon" class="genre-ribbon hidden">
+                    <div class="ribbon-header">
+                        <span class="ribbon-title">AI Suggestions</span>
+                        <button id="refresh-suggestions" class="ribbon-refresh" title="Refresh suggestions">↻</button>
+                    </div>
+                    <div id="suggestion-pills" class="genre-pill-container suggestion-pills">
+                        <!-- AI suggestion pills will be inserted here -->
+                    </div>
+                </div>
+                
+                <input type="text" 
+                    id="genre-input"
+                    placeholder="rock, metal, jazz" 
+                    class="genre-input form-input" 
+                    autocomplete="off">
+            </div>
+        </div>
+
+        <!-- Loading spinner -->
+        <div id="loading-spinner" class="loading-spinner">
+            <div class="spinner"></div>
+            <p>Loading albums...</p>
+        </div>
+    </div>
+
+    <div class="action-buttons">
+        <button id="prev-album" class="button secondary" disabled>← Previous</button>
+        <button id="skip-album" class="button secondary">Skip →</button>
+        <button id="apply-tags" class="button primary">Apply Tags</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, formatTimestamp, setupGenreAutocomplete, loadAISuggestions, initAISuggestionRibbon } from '/static/app.js';
+
+    const PAGE_SIZE = 10; // Load small batches for smoother navigation
+    let albums = [];
+    let currentIndex = -1;
+    let totalAlbums = 0;
+    let isLoading = false;
+    let currentOffset = 0;
+    let hasMore = true;
+    let undoBtn = document.getElementById('undo-btn');
+    let undoTimeout = null;
+    let undoCountdown = 0;
+    let undoInterval = null;
+    let lastTaggedAlbum = null;
+
+    // DOM elements
+    const albumCard = document.getElementById('album-card');
+    const artistName = document.getElementById('artist-name');
+    const albumName = document.getElementById('album-name');
+    const albumCover = document.querySelector('.tinder-cover');
+    const coverContainer = document.querySelector('.cover-container');
+    const genreInput = document.getElementById('genre-input');
+    const audioElement = document.getElementById('audio-player');
+    const progressInfo = document.getElementById('progress-info');
+    const cacheInfo = document.getElementById('cache-info');
+    const loadingSpinner = document.getElementById('loading-spinner');
+    
+    // Buttons
+    const prevBtn = document.getElementById('prev-album');
+    const skipBtn = document.getElementById('skip-album');
+    const applyBtn = document.getElementById('apply-tags');
+    const refreshBtn = document.getElementById('refresh-list');
+
+    function normalizeGenreString(value) {
+        return value.split(',').map(s => s.trim()).filter(s => s).join(',');
+    }
+
+    async function fetchAlbumCoverUrl(artist, albumFolder) {
+        try {
+            let albumName = albumFolder;
+            const yearMatch = albumFolder.match(/^\d{4}\s+-\s+(.*)/);
+            if (yearMatch) albumName = yearMatch[1];
+            const params = new URLSearchParams({ artist, album: albumName });
+            const response = await fetch(`/api/album_cover?${params.toString()}`);
+            if (response.ok) return response.url;
+        } catch (err) {
+            console.warn(`Could not load cover for ${artist} - ${albumFolder}`);
+        }
+        return null;
+    }
+
+    async function loadMoreAlbums() {
+        if (isLoading || !hasMore) return;
+        
+        isLoading = true;
+        loadingSpinner.classList.remove('hidden');
+        
+        try {
+            const url = `/api/untagged?offset=${currentOffset}&limit=${PAGE_SIZE}`;
+            const data = await fetchJSON(url);
+            
+            totalAlbums = data.total;
+            const newAlbums = data.albums;
+            
+            albums.push(...newAlbums);
+            currentOffset += newAlbums.length;
+            hasMore = currentOffset < totalAlbums;
+            
+            // Update cache info
+            cacheInfo.textContent = `Updated on: ${formatTimestamp(data.cache_timestamp)}`;
+            
+            // If this is the first load and we have albums, show the first one
+            if (currentIndex === -1 && albums.length > 0) {
+                currentIndex = 0;
+                showAlbum(currentIndex);
+                loadingSpinner.classList.add('hidden');
+                albumCard.classList.remove('hidden');
+            }
+            
+            // Show empty state if no albums
+            if (totalAlbums === 0) {
+                loadingSpinner.classList.add('hidden');
+                albumCard.classList.add('hidden');
+            }
+            
+            updateProgress();
+            
+        } catch (err) {
+            console.error('Error loading albums:', err);
+            alert('Error loading albums: ' + err.message);
+        } finally {
+            isLoading = false;
+            loadingSpinner.classList.add('hidden');
+        }
+    }
+
+    function showAlbum(index) {
+        if (index < 0 || index >= albums.length) {
+            // Try to load more if we're at the end
+            if (index >= albums.length && hasMore) {
+                loadMoreAlbums();
+            }
+            return;
+        }
+        
+        const album = albums[index];
+        currentIndex = index;
+        
+        // Update UI - separate artist and album
+        artistName.textContent = escapeHtml(album.artist);
+        // Update album name with ellipsis and tooltip
+        const albumFolderText = escapeHtml(album.album_folder);
+        albumName.textContent = albumFolderText;
+        albumName.title = albumFolderText; // Native tooltip for full text
+        
+        genreInput.value = '';
+        genreInput.dataset.artist = album.artist.replace(/"/g, '"');
+        genreInput.dataset.album = album.album_folder.replace(/"/g, '"');
+        
+        // Reset autocomplete initialization flag
+        genreInput.dataset.autocompleteInitialized = 'false';
+        
+        // Load cover
+        albumCover.dataset.src = `${escapeHtml(album.artist)}|${escapeHtml(album.album_folder)}`;
+        fetchAlbumCoverUrl(album.artist, album.album_folder).then(url => {
+            if (url) albumCover.src = url;
+        });
+        
+        // Setup audio
+        if (album.first_track) {
+            audioElement.src = `/music/${encodeURIComponent(album.artist)}/${encodeURIComponent(album.album_folder)}/${encodeURIComponent(album.first_track)}`;
+            audioElement.load();
+        } else {
+            audioElement.src = '';
+        }
+        
+        // Setup Google search on cover click
+        const searchQuery = encodeURIComponent(`${album.artist} ${album.album_folder} music genre`);
+        coverContainer.dataset.searchUrl = `https://www.google.com/search?q=${searchQuery}`;
+        
+        // Update buttons
+        prevBtn.disabled = currentIndex === 0;
+        updateProgress();
+        
+        // Load AI suggestions for this album
+        loadAISuggestions(album.artist, album.album_folder, genreInput);
+        
+        // Focus genre input
+        setTimeout(() => genreInput.focus(), 100);
+    }
+
+    function updateProgress() {
+        if (totalAlbums > 0) {
+            progressInfo.textContent = `${currentIndex + 1}/${totalAlbums}`;
+        } else if (totalAlbums === 0) {
+            progressInfo.textContent = 'No untagged albums';
+        } else {
+            progressInfo.textContent = 'Loading...';
+        }
+    }
+
+    async function applyCurrentTags() {
+        const artist = genreInput.dataset.artist;
+        const album = genreInput.dataset.album;
+        const genres = normalizeGenreString(genreInput.value);
+        
+        if (!genres) {
+            alert('Please enter at least one genre');
+            return false;
+        }
+        
+        try {
+            // Show loading state
+            albumCard.classList.add('loading');
+            
+            await fetch('/api/manual_tag', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ artist, album, genres })
+            });
+            
+            // Store for undo
+            lastTaggedAlbum = { artist, album, genres };
+            localStorage.setItem('last_tagged', JSON.stringify({
+                ...lastTaggedAlbum,
+                timestamp: Date.now()
+            }));
+            
+            // Enable undo button with 30s countdown
+            startUndoCountdown();
+            
+            // Remove album from local array immediately
+            albums.splice(currentIndex, 1);
+            totalAlbums--;
+            currentOffset--;
+            
+            // Update progress
+            updateProgress();
+            
+            // If no albums left, try to load more
+            if (albums.length === 0) {
+                await loadMoreAlbums();
+            } else {
+                // Show next album (same index, which now has next album)
+                // If at end, loop to beginning
+                if (currentIndex >= albums.length) {
+                    currentIndex = 0;
+                }
+                showAlbum(currentIndex);
+            }
+            
+            return true;
+        } catch (err) {
+            console.error('Failed to tag', artist, album, err);
+            alert('Failed to apply tags: ' + err.message);
+            return false;
+        } finally {
+            albumCard.classList.remove('loading');
+        }
+    }
+
+    async function undoLastTag() {
+        if (!lastTaggedAlbum) {
+            // Try to load from localStorage
+            const stored = localStorage.getItem('last_tagged');
+            if (!stored) {
+                alert('No recent tag to undo');
+                return;
+            }
+            lastTaggedAlbum = JSON.parse(stored);
+        }
+        
+        try {
+            // Show loading state
+            albumCard.classList.add('loading');
+            
+            await fetch('/api/remove_tags', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    artist: lastTaggedAlbum.artist, 
+                    album: lastTaggedAlbum.album 
+                })
+            });
+            
+            // Clear undo state
+            clearUndoTimeout();
+            undoBtn.disabled = true;
+            undoBtn.textContent = 'Undo (0s)';
+            localStorage.removeItem('last_tagged');
+            lastTaggedAlbum = null;
+            
+            alert(`Tags removed from "${lastTaggedAlbum.artist} - ${lastTaggedAlbum.album}"`);
+            
+        } catch (err) {
+            console.error('Failed to undo tag', err);
+            alert('Failed to undo: ' + err.message);
+        } finally {
+            albumCard.classList.remove('loading');
+        }
+    }
+
+    function startUndoCountdown() {
+        clearUndoTimeout();
+        
+        undoBtn.disabled = false;
+        undoCountdown = 30;
+        updateUndoButtonText();
+        
+        undoInterval = setInterval(() => {
+            undoCountdown--;
+            updateUndoButtonText();
+            
+            if (undoCountdown <= 0) {
+                clearUndoTimeout();
+                undoBtn.disabled = true;
+                undoBtn.textContent = 'Undo (0s)';
+                localStorage.removeItem('last_tagged');
+                lastTaggedAlbum = null;
+            }
+        }, 1000);
+        
+        undoTimeout = setTimeout(() => {
+            clearUndoTimeout();
+            undoBtn.disabled = true;
+            undoBtn.textContent = 'Undo (0s)';
+            localStorage.removeItem('last_tagged');
+            lastTaggedAlbum = null;
+        }, 30000);
+    }
+
+    function clearUndoTimeout() {
+        if (undoTimeout) {
+            clearTimeout(undoTimeout);
+            undoTimeout = null;
+        }
+        if (undoInterval) {
+            clearInterval(undoInterval);
+            undoInterval = null;
+        }
+    }
+
+    function updateUndoButtonText() {
+        undoBtn.textContent = `Undo (${undoCountdown}s)`;
+    }
+
+    async function nextAlbum() {
+        if (albums.length === 0) return;
+        
+        const nextIndex = currentIndex + 1;
+        
+        // If we're at the end of loaded albums but there are more to load
+        if (nextIndex >= albums.length && hasMore) {
+            await loadMoreAlbums();
+        }
+        
+        // Handle looping
+        if (nextIndex >= albums.length) {
+            // We've reached the end - loop to beginning
+            currentIndex = 0;
+            showAlbum(0);
+            alert('Reached end of list, looping back to beginning.');
+        } else {
+            showAlbum(nextIndex);
+        }
+    }
+
+    function prevAlbum() {
+        if (currentIndex > 0) {
+            showAlbum(currentIndex - 1);
+        }
+    }
+
+    // Event listeners
+    prevBtn.addEventListener('click', prevAlbum);
+    
+    skipBtn.addEventListener('click', async () => {
+        await nextAlbum();
+    });
+    
+    applyBtn.addEventListener('click', async () => {
+        const artist = genreInput.dataset.artist;
+        const album = genreInput.dataset.album;
+        const genres = normalizeGenreString(genreInput.value);
+        
+        if (!genres) {
+            alert('Please enter at least one genre');
+            return;
+        }
+        
+        const confirmed = window.confirm(
+            `Apply tags "${genres}" to "${artist} - ${album}" and move to next?`
+        );
+        
+        if (confirmed) {
+            await applyCurrentTags();
+        }
+    });
+    
+    undoBtn.addEventListener('click', async () => {
+        if (!undoBtn.disabled) {
+            await undoLastTag();
+        }
+    });
+    
+    refreshBtn.addEventListener('click', async () => {
+        try {
+            await fetch('/api/untagged?force=true');
+            // Clear current state and reload
+            albums = [];
+            currentIndex = -1;
+            currentOffset = 0;
+            hasMore = true;
+            albumCard.classList.add('hidden');
+            loadingSpinner.classList.remove('hidden');
+            await loadMoreAlbums();
+        } catch (err) {
+            alert('Refresh failed: ' + err.message);
+        }
+    });
+    
+    // Cover click handler for Google search
+    coverContainer.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (coverContainer.dataset.searchUrl) {
+            window.open(coverContainer.dataset.searchUrl, '_blank');
+        }
+    });
+    
+    
+    // Enter key handler for genre input
+    genreInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const artist = genreInput.dataset.artist;
+            const album = genreInput.dataset.album;
+            const genres = normalizeGenreString(genreInput.value);
+            
+            if (!genres) {
+                alert('Please enter at least one genre');
+                return;
+            }
+            
+            const confirmed = window.confirm(
+                `Apply tags "${genres}" to "${artist} - ${album}" and move to next?`
+            );
+            
+            if (confirmed) {
+                applyBtn.click();
+            }
+        }
+    });
+    
+    // Autocomplete setup
+    genreInput.addEventListener('focus', function onFocus() {
+        if (this.dataset.autocompleteInitialized === 'false') {
+            setupGenreAutocomplete(this);
+            this.dataset.autocompleteInitialized = 'true';
+        }
+        this.removeEventListener('focus', onFocus);
+    }, { once: true });
+    
+    genreInput.addEventListener('blur', () => {
+        genreInput.value = normalizeGenreString(genreInput.value);
+    });
+    
+    // Initialize autocomplete on first interaction
+    genreInput.addEventListener('click', () => {
+        if (genreInput.dataset.autocompleteInitialized === 'false') {
+            setupGenreAutocomplete(genreInput);
+            genreInput.dataset.autocompleteInitialized = 'true';
+        }
+    }, { once: true });
+    
+    // Check for existing undo on page load
+    window.addEventListener('load', () => {
+        const stored = localStorage.getItem('last_tagged');
+        if (stored) {
+            const data = JSON.parse(stored);
+            const age = Date.now() - data.timestamp;
+            if (age < 30000) {
+                lastTaggedAlbum = data;
+                undoCountdown = Math.max(0, Math.floor((30000 - age) / 1000));
+                if (undoCountdown > 0) {
+                    startUndoCountdown();
+                }
+            } else {
+                localStorage.removeItem('last_tagged');
+            }
+        }
+    });
+    
+    // Initial load
+    loadMoreAlbums();
+</script>
+{% endblock %}

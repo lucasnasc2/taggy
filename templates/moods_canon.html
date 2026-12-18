@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <a href="/moods" class="toolbar-button secondary">Back to Moods</a>
+        </div>
+    </div>
+
+    <h2 class="text-xl font-bold mb-4">Mood Canon Management</h2>
+    <p class="text-gray-600 mb-6">
+        This page is a placeholder for future mood management features. For now, you can add new moods to the master list.
+    </p>
+
+    <div class="max-w-md">
+        <div class="mb-4">
+            <label for="new-mood" class="block text-sm font-medium mb-1">Add new mood to master list</label>
+            <input type="text" id="new-mood" placeholder="e.g., happy, energetic, melancholic" class="form-input w-full">
+        </div>
+        <button id="add-mood-btn" class="button">Add to Master List</button>
+    </div>
+
+    <div id="result-message" class="mt-4 hidden"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON } from '/static/app.js';
+
+    const newMoodInput = document.getElementById('new-mood');
+    const addBtn = document.getElementById('add-mood-btn');
+    const resultMessage = document.getElementById('result-message');
+
+    function showMessage(text, isError = false) {
+        resultMessage.textContent = text;
+        resultMessage.className = `mt-4 p-3 rounded ${isError ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`;
+        resultMessage.classList.remove('hidden');
+        setTimeout(() => {
+            resultMessage.classList.add('hidden');
+        }, 5000);
+    }
+
+    addBtn.addEventListener('click', async () => {
+        const mood = newMoodInput.value.trim();
+        if (!mood) {
+            showMessage('Please enter a mood name', true);
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/mood/add_to_list', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mood })
+            });
+            const data = await res.json();
+            if (data.error) {
+                showMessage(data.error, true);
+            } else {
+                showMessage(data.message);
+                newMoodInput.value = '';
+            }
+        } catch (e) {
+            showMessage('Error: ' + e.message, true);
+        }
+    });
+
+    // Allow Enter key to submit
+    newMoodInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            addBtn.click();
+        }
+    });
+</script>
+{% endblock %}

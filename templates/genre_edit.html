@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <a id="search-link" href="#" class="toolbar-button secondary">Search</a>
+            <a href="/genres" class="toolbar-button secondary">Back</a>
+        </div>
+        <div id="master-status" class="cache-info">Loading statistics...</div>
+    </div>
+    <div class="genre-pill-container suggestion-pills" style="width: 100%;">
+        <div class="genre-pill pill-empty" style="width: 70%;">{{ genre }}</div>
+    </div>
+    <div class="search-bar mb-4">
+        <input type="text" id="genre-name-input" value="{{ genre }}" placeholder="Genre name" class="form-input">
+    </div>
+
+    <div class="flex gap-2 mb-4">
+        <button id="rename-btn" class="button">Rename</button>
+        <button id="delete-btn" class="button danger">Delete</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON } from '/static/app.js';
+
+    const genreName = "{{ genre }}";
+    const genreEncoded = encodeURIComponent(genreName);
+
+    async function loadInfo() {
+        try {
+            const data = await fetchJSON(`/api/genre/${genreEncoded}`);
+            document.getElementById('master-status').innerHTML = `
+                Total tracks: ${data.count}
+            `;
+        } catch (e) {
+            document.getElementById('master-status').innerHTML = `Error loading stats`;
+        }
+    }
+
+    const renameBtn = document.getElementById('rename-btn');
+    const genreInput = document.getElementById('genre-name-input');
+    const searchBtn = document.getElementById('search-link');
+
+    searchBtn.href = `/browser/search/?q=genre:${genreEncoded}`;
+
+    function updateRenameButtonState() {
+        renameBtn.disabled = (genreInput.value.trim() === genreName);
+    }
+    genreInput.addEventListener('input', updateRenameButtonState);
+    updateRenameButtonState();
+
+    renameBtn.addEventListener('click', async () => {
+        const newName = genreInput.value.trim();
+        if (!newName) return alert('Enter a genre name');
+        if (newName === genreName) return;
+
+        try {
+            const res = await fetch('/api/genre/rename', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ old: genreName, new: newName })
+            });
+            const data = await res.json();
+            if (data.error) {
+                alert(data.error);
+            } else {
+                alert(`Updated ${data.files_updated} files.`);
+                window.location.href = `/genre/edit/${encodeURIComponent(newName)}`;
+            }
+        } catch (e) {
+            alert('Error: ' + e.message);
+        }
+    });
+
+    document.getElementById('delete-btn').addEventListener('click', () => {
+        if (!confirm('Are you sure? This will permanently remove the genre from all tracks.')) return;
+        fetch('/api/genre/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ genre: genreName })
+        })
+            .then(res => res.json())
+            .then(data => {
+                if (data.error) {
+                    alert(data.error);
+                } else {
+                    alert(`Removed from ${data.files_updated} files.`);
+                    window.location.href = '/genres';
+                }
+            })
+            .catch(e => alert('Error: ' + e.message));
+    });
+
+    loadInfo();
+</script>
+{% endblock %}

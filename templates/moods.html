@@ -1,0 +1,315 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <div class="toolbar-container">
+        <div class="toolbar">
+            <button id="refresh-stats" class="toolbar-button secondary">Refresh</button>
+        </div>
+        <div id="cache-info" class="cache-info"></div>
+    </div>
+
+
+    <div class="filters-panel">
+        <div class="filter-row flex gap-4">
+            <div class="filter-group">
+                <label>Mood set</label>
+                <select id="membership-filter" class="filter-select">
+                    <option value="master">📋 In master list</option>
+                    <option value="not_master">➕ Not in master list</option>
+                </select>
+            </div>
+            <div class="filter-group" id="count-filter-group">
+                <label>Track count</label>
+                <div class="count-filter-controls flex gap-2">
+                    <select id="count-operator" class="filter-select small">
+                        <option value="gt">></option>
+                        <option value="lt"><</option>
+                    </select>
+                    <input type="number" id="count-threshold" value="100" step="1" class="filter-input">
+                </div>
+            </div>
+            <div class="filter-group">
+                <label>Sort by</label>
+                <select id="sort-by" class="filter-select">
+                    <option value="count-desc">Count ▼</option>
+                    <option value="count-asc">Count ▲</option>
+                    <option value="name-asc">Name A–Z</option>
+                    <option value="name-desc">Name Z–A</option>
+                </select>
+            </div>
+        </div>
+        <div class="filter-row">
+            <div class="filter-group full-width">
+                <label>Filter by name</label>
+                <input type="text" id="mood-text-filter" placeholder="e.g., happy, sad, energetic" class="filter-input">
+            </div>
+        </div>
+        <div class="filter-actions flex justify-between items-center mt-4">
+            <span id="result-count" class="result-count"></span>
+            <button id="reset-filters" class="button small secondary">Reset Filters</button>
+        </div>
+    </div>
+
+    <div id="filtered-mood-list" class="genre-pill-container">
+        <p>Loading moods...</p>
+    </div>
+
+    <div class="download-master mt-4">
+        <a href="/api/mood/master_list/download" class="button secondary">⬇️ Download Master List</a>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, formatTimestamp } from '/static/app.js';
+
+    let statsData = null;
+    let allMoodsMap = new Map();
+    let masterMoodsSet = new Set();
+
+    const membershipFilter = document.getElementById('membership-filter');
+    const countOperator = document.getElementById('count-operator');
+    const countThreshold = document.getElementById('count-threshold');
+    const sortBy = document.getElementById('sort-by');
+    const textFilter = document.getElementById('mood-text-filter');
+    const countFilterGroup = document.getElementById('count-filter-group');
+    const moodListContainer = document.getElementById('filtered-mood-list');
+    const refreshBtn = document.getElementById('refresh-stats');
+    const resetBtn = document.getElementById('reset-filters');
+    const cacheInfoSpan = document.getElementById('cache-info');
+    const resultCountSpan = document.getElementById('result-count');
+
+    function getFiltersFromURL() {
+        const params = new URLSearchParams(window.location.search);
+        return {
+            membership: params.get('membership') || 'master',
+            operator: params.get('operator') || 'gt',
+            threshold: params.has('threshold') ? parseInt(params.get('threshold'), 10) : 100,
+            sort: params.get('sort') || 'count-desc',
+            search: params.get('search') || ''
+        };
+    }
+
+    function updateURL(filters) {
+        const params = new URLSearchParams();
+        params.set('membership', filters.membership);
+        params.set('operator', filters.operator);
+        params.set('threshold', filters.threshold);
+        params.set('sort', filters.sort);
+        if (filters.search) params.set('search', filters.search);
+        window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+    }
+
+    function loadUIFromURL() {
+        const f = getFiltersFromURL();
+        membershipFilter.value = f.membership;
+        countOperator.value = f.operator;
+        countThreshold.value = f.threshold;
+        sortBy.value = f.sort;
+        textFilter.value = f.search;
+    }
+
+    function getCurrentFilters() {
+        return {
+            membership: membershipFilter.value,
+            operator: countOperator.value,
+            threshold: parseInt(countThreshold.value, 10) || 0,
+            sort: sortBy.value,
+            search: textFilter.value.trim()
+        };
+    }
+
+    async function loadMasterList() {
+        try {
+            const res = await fetch('/api/mood_master_list');
+            const data = await res.json();
+            masterMoodsSet.clear();
+            (data.master_moods || []).forEach(m => masterMoodsSet.add(m.toLowerCase()));
+            return true;
+        } catch (err) {
+            console.error('Failed to load master list:', err);
+            return false;
+        }
+    }
+
+    async function loadAllData() {
+        try {
+            await loadMasterList();
+            const statsRes = await fetch('/api/mood_stats');
+            if (!statsRes.ok) throw new Error(`HTTP ${statsRes.status}`);
+            statsData = await statsRes.json();
+
+            allMoodsMap.clear();
+            if (statsData.mood_counts) {
+                for (const [mood, count] of Object.entries(statsData.mood_counts)) {
+                    allMoodsMap.set(mood.toLowerCase(), { name: mood, count });
+                }
+            }
+
+            // Stats are now in the modal, no need to update DOM elements here
+
+            cacheInfoSpan.innerText = `updated on: ${formatTimestamp(statsData.cached_at)}`;
+            renderFilteredMoods();
+        } catch (err) {
+            console.error(err);
+            moodListContainer.innerHTML = `<p class="error-message">⚠️ Failed to load stats: ${escapeHtml(err.message)}<br>Click "Refresh Stats" to generate cache.</p>`;
+            cacheInfoSpan.innerText = 'Cache unavailable';
+        }
+    }
+
+    function getBaseItems(membership) {
+        if (membership === 'master') {
+            const items = [];
+            for (const [lower, info] of allMoodsMap.entries()) {
+                if (masterMoodsSet.has(lower)) {
+                    items.push({ name: info.name, count: info.count, inMaster: true });
+                }
+            }
+            return items;
+        } else {
+            const items = [];
+            for (const [lower, info] of allMoodsMap.entries()) {
+                if (!masterMoodsSet.has(lower)) {
+                    items.push({ name: info.name, count: info.count, inMaster: false });
+                }
+            }
+            return items;
+        }
+    }
+
+    function filterItems(items, filters) {
+        let filtered = [...items];
+
+        if (!isNaN(filters.threshold)) {
+            const thresh = filters.threshold;
+            filtered = filtered.filter(item =>
+                filters.operator === 'gt' ? item.count > thresh : item.count < thresh
+            );
+        }
+
+        const searchTerm = filters.search.toLowerCase();
+        if (searchTerm) {
+            filtered = filtered.filter(item => item.name.toLowerCase().includes(searchTerm));
+        }
+
+        switch (filters.sort) {
+            case 'count-asc':
+                filtered.sort((a, b) => a.count - b.count || a.name.localeCompare(b.name));
+                break;
+            case 'name-asc':
+                filtered.sort((a, b) => a.name.localeCompare(b.name));
+                break;
+            case 'name-desc':
+                filtered.sort((a, b) => b.name.localeCompare(a.name));
+                break;
+            default:
+                filtered.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        }
+
+        return filtered;
+    }
+
+    async function handlePillClick(moodName, inMaster) {
+        if (inMaster) {
+            // Navigate to mood edit page
+            window.location.href = `/mood/edit/${encodeURIComponent(moodName)}`;
+        } else {
+            if (!confirm(`Add "${moodName}" to the master mood list?`)) return;
+            try {
+                const res = await fetch('/api/mood/add_to_list', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mood: moodName })
+                });
+                if (!res.ok) throw new Error(await res.text());
+                const result = await res.json();
+                alert(result.message || 'Added successfully');
+                await loadAllData();
+            } catch (err) {
+                alert('Failed to add mood: ' + err.message);
+            }
+        }
+    }
+
+    function renderFilteredMoods() {
+        if (!statsData) {
+            moodListContainer.innerHTML = '<p>Loading mood data...</p>';
+            return;
+        }
+
+        const filters = getCurrentFilters();
+        const baseItems = getBaseItems(filters.membership);
+        const filtered = filterItems(baseItems, filters);
+
+        resultCountSpan.innerText = `${filtered.length} mood${filtered.length !== 1 ? 's' : ''}`;
+
+        if (filtered.length === 0) {
+            moodListContainer.innerHTML = '<p class="no-results">✨ No moods match the current filters.</p>';
+            return;
+        }
+
+        let html = '';
+        for (const item of filtered) {
+            const countDisplay = item.count > 0 ? item.count : '—';
+            html += `<div class="genre-pill-wrapper">`;
+            html += `<div class="genre-pill" data-mood="${escapeHtml(item.name)}" data-inmaster="${item.inMaster}" style="cursor: pointer;">`;
+            html += `${escapeHtml(item.name)} <span class="pill-count">${countDisplay}</span>`;
+            html += `</div></div>`;
+        }
+        moodListContainer.innerHTML = html;
+
+        document.querySelectorAll('.genre-pill').forEach(pill => {
+            pill.addEventListener('click', (e) => {
+                e.preventDefault();
+                const mood = pill.getAttribute('data-mood');
+                const inMaster = pill.getAttribute('data-inmaster') === 'true';
+                handlePillClick(mood, inMaster);
+            });
+        });
+    }
+
+    function applyFiltersAndSync() {
+        const filters = getCurrentFilters();
+        updateURL(filters);
+        renderFilteredMoods();
+    }
+
+    function resetFilters() {
+        membershipFilter.value = 'master';
+        countOperator.value = 'gt';
+        countThreshold.value = 100;
+        sortBy.value = 'count-desc';
+        textFilter.value = '';
+        applyFiltersAndSync();
+    }
+
+    membershipFilter.addEventListener('change', applyFiltersAndSync);
+    countOperator.addEventListener('change', applyFiltersAndSync);
+    countThreshold.addEventListener('input', applyFiltersAndSync);
+    sortBy.addEventListener('change', applyFiltersAndSync);
+    textFilter.addEventListener('input', applyFiltersAndSync);
+    resetBtn.addEventListener('click', resetFilters);
+
+    refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = 'Refreshing...';
+        try {
+            const res = await fetch('/api/refresh_mood_stats', { method: 'POST' });
+            if (!res.ok) throw new Error(await res.text());
+            setTimeout(async () => {
+                await loadAllData();
+                alert('Mood statistics refresh completed.');
+            }, 2000);
+        } catch (err) {
+            alert('Failed to start refresh: ' + err.message);
+        } finally {
+            refreshBtn.disabled = false;
+            refreshBtn.textContent = '⟳ Refresh Stats';
+        }
+    });
+
+    loadUIFromURL();
+    loadAllData();
+</script>
+{% endblock %}

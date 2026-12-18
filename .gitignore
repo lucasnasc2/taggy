@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+data/
+logs/
+*.log
+*.bak*
+.venv/
+venv/
+.DS_Store
+.vscode/

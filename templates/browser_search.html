@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <h2>Search Results</h2>
+    <div class="search-bar flex gap-2">
+        <form action="/browser/search/" method="get" class="flex gap-2 w-full">
+            <input type="text" name="q" value="{{ query }}" placeholder="Search artist, album, song, or use mood:happy, genre:rock..." class="form-input flex-1">
+            <button type="submit" class="button">Search</button>
+        </form>
+    </div>
+    <div id="result-count" class="result-count mt-2 mb-4"></div>
+    <div id="search-results">
+        <p>Loading...</p>
+    </div>
+    <div style="margin-top: 20px;">
+        <a href="/browser/" class="button secondary">Back</a>
+    </div>
+</div>
+
+<div id="selection-toolbar" class="selection-toolbar hidden">
+    <button id="toggle-select-mode" class="button small">Select Mode</button>
+    <span id="selected-count" class="hidden">0 selected</span>
+    <button id="merge-selected" class="button small hidden" disabled>Merge</button>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+    import { fetchJSON, escapeHtml, SelectionToolbar } from '/static/app.js';
+
+    const query = "{{ query }}";
+    const container = document.getElementById('search-results');
+    const toolbar = document.getElementById('selection-toolbar');
+    let selectionToolbar = null;
+
+    // Hide toolbar initially
+    toolbar.classList.add('hidden');
+
+    if (!query) {
+        container.innerHTML = '<p>Enter a search term above.</p>';
+    } else {
+        container.innerHTML = '<p>Searching...</p>';
+        fetchJSON(`/api/search?q=${encodeURIComponent(query)}`)
+            .then(data => {
+                container.innerHTML = '';
+                const artistCount = data.artists ? data.artists.length : 0;
+                
+                // Update result count ribbon
+                const resultCountDiv = document.getElementById('result-count');
+                if (data.track_count !== undefined) {
+                    // Handle both number and string (e.g., "200+")
+                    const trackCount = data.track_count;
+                    const isPositive = typeof trackCount === 'number' ? trackCount > 0 : 
+                                     typeof trackCount === 'string' && (trackCount === '200+' || parseInt(trackCount) > 0);
+                    
+                    if (isPositive) {
+                        // For "200+" we don't need plural 's' - it's already implied
+                        if (trackCount === '200+') {
+                            resultCountDiv.textContent = `${trackCount} tracks`;
+                        } else {
+                            resultCountDiv.textContent = `${trackCount} track${trackCount !== 1 ? 's' : ''}`;
+                        }
+                        resultCountDiv.classList.remove('hidden');
+                    } else {
+                        resultCountDiv.textContent = '';
+                        resultCountDiv.classList.add('hidden');
+                    }
+                } else {
+                    resultCountDiv.textContent = '';
+                    resultCountDiv.classList.add('hidden');
+                }
+
+                // Artists section
+                if (artistCount > 0) {
+                    const artistsDiv = document.createElement('div');
+                    artistsDiv.innerHTML = '<h3>Artists</h3>';
+                    const artistsList = document.createElement('div');
+                    artistsList.className = 'file-list';
+
+                    for (const artist of data.artists) {
+                        const div = document.createElement('div');
+                        div.className = 'file-item directory';
+                        div.setAttribute('role', 'button');
+                        div.setAttribute('tabindex', '0');
+                        div.innerHTML = escapeHtml(artist.name);
+                        div.dataset.path = artist.path;
+
+                        const handleClick = (e) => {
+                            if (selectionToolbar && selectionToolbar.handleItemClick(div, artist.path)) {
+                                return; // handled by selection mode
+                            }
+                            window.location.href = `/browser/artist/${encodeURIComponent(artist.name)}`;
+                        };
+
+                        div.addEventListener('click', handleClick);
+                        div.addEventListener('keydown', (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleClick(e);
+                            }
+                        });
+
+                        artistsList.appendChild(div);
+                    }
+
+                    artistsDiv.appendChild(artistsList);
+                    container.appendChild(artistsDiv);
+
+                    // Initialize selection toolbar if we have at least 2 artists
+                    if (artistCount >= 2) {
+                        toolbar.classList.remove('hidden');
+                        selectionToolbar = new SelectionToolbar({
+                            container: artistsList,
+                            onMerge: async (source, target) => {
+                                if (!confirm(`Merge "${source}" into "${target}"?`)) return;
+                                const res = await fetchJSON('/api/merge_artists', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ source, target, overwrite: false })
+                                });
+                                if (res.error) {
+                                    alert('Error: ' + res.error);
+                                } else if (res.conflicts?.length) {
+                                    alert('Conflicts: ' + res.conflicts.join(', '));
+                                } else {
+                                    alert('Merge successful');
+                                    // Reload the page to reflect changes
+                                    window.location.href = `/browser/search/?q=${encodeURIComponent(query)}`;
+                                }
+                            },
+                            getItemPath: el => el.dataset.path,
+                            isSelectable: el => el.classList.contains('directory')
+                        });
+                    } else {
+                        toolbar.classList.add('hidden');
+                    }
+                }
+
+                // Albums section
+                if (data.albums?.length) {
+                    const albumsDiv = document.createElement('div');
+                    albumsDiv.innerHTML = '<h3>Albums</h3>';
+                    const albumsList = document.createElement('div');
+                    albumsList.className = 'file-list';
+                    for (const album of data.albums) {
+                        const div = document.createElement('div');
+                        div.className = 'file-item directory';
+                        div.setAttribute('role', 'button');
+                        div.setAttribute('tabindex', '0');
+                        div.innerHTML = `${escapeHtml(album.name)} (${escapeHtml(album.artist)})`;
+                        div.addEventListener('click', () => {
+                            window.location.href = `/browser/album/${encodeURIComponent(album.artist)}/${encodeURIComponent(album.name)}`;
+                        });
+                        div.addEventListener('keydown', (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                div.click();
+                            }
+                        });
+                        albumsList.appendChild(div);
+                    }
+                    albumsDiv.appendChild(albumsList);
+                    container.appendChild(albumsDiv);
+                }
+
+                // Tracks section
+                if (data.tracks?.length) {
+                    const tracksDiv = document.createElement('div');
+                    tracksDiv.innerHTML = '<h3>Tracks</h3>';
+                    const tracksList = document.createElement('div');
+                    tracksList.className = 'file-list';
+                    for (const track of data.tracks) {
+                        const div = document.createElement('div');
+                        div.className = 'file-item file';
+                        div.setAttribute('role', 'button');
+                        div.setAttribute('tabindex', '0');
+                        div.innerHTML = `${escapeHtml(track.name)} (${escapeHtml(track.artist)} - ${escapeHtml(track.album)})`;
+                        div.addEventListener('click', () => {
+                            window.location.href = `/browser/track/${encodeURIComponent(track.artist)}/${encodeURIComponent(track.album)}/${encodeURIComponent(track.name)}`;
+                        });
+                        div.addEventListener('keydown', (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                div.click();
+                            }
+                        });
+                        tracksList.appendChild(div);
+                    }
+                    tracksDiv.appendChild(tracksList);
+                    container.appendChild(tracksDiv);
+                }
+
+                // No results
+                if (artistCount === 0 && !data.albums?.length && !data.tracks?.length) {
+                    container.innerHTML = '<p>No results found for "' + escapeHtml(query) + '".</p>';
+                    toolbar.classList.add('hidden');
+                }
+            })
+            .catch(err => {
+                container.innerHTML = '<p>Error searching: ' + err.message + '</p>';
+                console.error(err);
+                toolbar.classList.add('hidden');
+            });
+    }
+</script>
+{% endblock %}
