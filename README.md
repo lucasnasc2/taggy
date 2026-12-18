@@ -1,151 +1,122 @@
-# Taggy - Music Genre Tagging for Navidrome
+# Taggy
 
-Taggy is a web-based tool that automatically tags your music library with genres by querying external APIs (Last.fm, MusicBrainz) and integrates with Navidrome for a seamless music management experience.
+[![Build and push Docker image](https://github.com/lucasnasc2/taggy/actions/workflows/docker.yml/badge.svg)](https://github.com/lucasnasc2/taggy/actions/workflows/docker.yml)
+
+**Taggy** is a self-hosted web app that tags a [Navidrome](https://www.navidrome.org/) music library with **genres** and **moods** — and writes those tags straight into the files.
+
+- **Genre tags** come from [Last.fm](https://www.last.fm/api) and [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API), looked up track → album → artist, then normalised to a controlled vocabulary.
+- **Mood tags** come from sonic analysis: [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI) supplies the acoustic features and an LLM (DeepSeek by default) interprets them using the **GEMS-9** (Geneva Emotional Music Scale) framework.
+
+Everything is done from a web UI: browse the library, review AI suggestions, edit tags.
 
 ## Features
 
-- **Automatic genre tagging**: Scans your music library and adds genre tags using Last.fm and MusicBrainz APIs
-- **Web UI**: Browse, search, and manually edit tags through a clean web interface
-- **Navidrome integration**: View now playing, fetch cover art, and browse your library
-- **Scheduled tagging**: Run background tagging jobs on a schedule
-- **Genre management**: Edit genre lists, normalize variations, and view statistics
-- **Manual tagging**: Apply custom genres to specific albums or artists
-- **Docker support**: Easy deployment with Docker and Docker Compose
+- **Genre tagging** — Last.fm + MusicBrainz lookups with artist/album fallbacks, AI-assisted normalisation, canonical genre list.
+- **Mood tagging** — GEMS-9 mood tags derived from AudioMuse-AI sonic features plus a lyrics sample (`.lrc`).
+- **Review UI** — a swipe-style interface for accepting or rejecting AI-selected genre and mood suggestions.
+- **Library browser** — artists, albums, tracks, search, inline editing.
+- **Navidrome integration** — now playing, cover art, artist info.
+- **Scheduled jobs** — background tagging runs on a schedule, with a daily AI request budget.
+- **Docker** — the image is built and pushed to GHCR on every push to `main`.
 
-## Quick Start
+## How it works
 
-### Prerequisites
-- Docker and Docker Compose
-- Navidrome instance (optional but recommended)
-- Last.fm API key
-- **MusicBrainz User Agent**: Register a project at [MusicBrainz](https://musicbrainz.org/doc/XML_Web_Service/Rate_Limiting#User-Agent) with format `ProjectName/Version (contact_email)`
+    music library (read/write — tags are written back to the files)
+      |
+      +-- genre:  Last.fm -> MusicBrainz (track -> album -> artist)
+      |           -> normalise to the canonical genre list -> write genre tags
+      |
+      +-- mood:   AudioMuse-AI   /external/search -> /external/get_score
+      |           -> cache <track>.json next to the audio file
+      |           -> LLM (GEMS-9 prompt) -> 4-7 lowercase mood tags -> write the `mood` tag
+      |
+      +-- review: low confidence -> swipe UI -> apply or discard
 
-### Basic Setup
+The `<track>.json` file is only a cache of the sonic features: delete it and the next run
+re-fetches the features from AudioMuse-AI.
 
-1. Clone the repository:
-   ```bash
-   git clone <repository-url>
-   cd taggy
-   ```
+## Requirements
 
-2. Copy the example environment file:
-   ```bash
-   cp .env.example .env
-   ```
+- Docker + Docker Compose
+- A music library on disk (Taggy edits the files' tags — the mount must be read-write)
+- A Navidrome server (browsing, now playing, cover art)
+- A [Last.fm API key](https://www.last.fm/api/account/create)
+- A MusicBrainz User-Agent — `ProjectName/Version (contact email)`
+- [AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI) reachable over the network, with an API token — for mood features
+- An OpenAI-compatible LLM endpoint (DeepSeek by default) — for mood interpretation
 
-3. Edit `.env` with your configuration:
-   ```bash
-   # Required: Last.fm API key
-   LASTFM_API_KEY=your_lastfm_api_key_here
-   
-   # Required: MusicBrainz User Agent (register at musicbrainz.org)
-   USER_AGENT=YourProjectName/1.0 (your.email@example.com)
-   
-   # Optional: Navidrome integration
-   NAVIDROME_URL=http://navidrome:4533
-   NAVIDROME_USERNAME=admin
-   NAVIDROME_PASSWORD=your_navidrome_password
-   
-   # Music library path (mounted volume)
-   MUSIC_ROOT=/app/music
-   ```
+## Quick start
 
-4. Start with Docker Compose:
-   ```bash
-   docker-compose up -d
-   ```
+Copy `.env.example` to `.env`, fill in the values, then:
 
-5. Access the web interface at `http://localhost:5000`
+    services:
+      taggy:
+        image: ghcr.io/lucasnasc2/taggy:latest
+        container_name: taggy
+        restart: unless-stopped
+        volumes:
+          - ${MUSIC_PATH}:/app/music
+          - ${DATA_PATH:-./data}:/app/data
+          - ${GENRE_SEED_PATH:-./genre_list_seed.txt}:/app/genre_list.txt:ro
+        environment:
+          - FLASK_ENV=${FLASK_ENV:-development}
+          - LASTFM_API_KEY=${LASTFM_API_KEY}
+          - USER_AGENT=${USER_AGENT}
+          - NAVIDROME_URL=${NAVIDROME_URL}
+          - NAVIDROME_USERNAME=${NAVIDROME_USERNAME}
+          - NAVIDROME_PASSWORD=${NAVIDROME_PASSWORD}
+          - AUDIOMUSE_URL=${AUDIOMUSE_URL:-http://audiomuse-ai-flask-app:8000}
+          - AUDIOMUSE_API_TOKEN=${AUDIOMUSE_API_TOKEN}
+          - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+          - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+          - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-chat}
+          - MAX_AI_REQUESTS_PER_DAY=${MAX_AI_REQUESTS_PER_DAY:-10}
+        networks:
+          - proxy
+    networks:
+      proxy:
+        external: true
 
-## Configuration
+Then `docker compose up -d` and open `http://localhost:5000`.
 
-Taggy is configured through environment variables. Key settings include:
+## Environment variables
 
-- `SCAN_MODE`: "strict" or "lenient" (default: lenient)
-- `MAX_GENRES`: Maximum genres per track (default: 3)
-- `SCHEDULE_HOURS`: Hours between automatic tagging runs (default: 8)
-- `ENABLE_NORMALIZATION_AFTER_TAGGING`: Enable genre normalization (default: true)
-- `USER_AGENT`: **Required for MusicBrainz API** - Format: `ProjectName/Version (contact_email)`
+| Variable | Default | Description |
+|---|---|---|
+| `MUSIC_PATH` | — | Host path to the music library → `/app/music` |
+| `DATA_PATH` | `./data` | Host path for Taggy data (stats, lists, logs) → `/app/data` |
+| `GENRE_SEED_PATH` | `./genre_list_seed.txt` | Seed genre vocabulary → `/app/genre_list.txt` (read-only) |
+| `NAVIDROME_URL` / `NAVIDROME_USERNAME` / `NAVIDROME_PASSWORD` | — | Navidrome (Subsonic API) |
+| `LASTFM_API_KEY` | — | Last.fm API key |
+| `USER_AGENT` | — | MusicBrainz User-Agent |
+| `DEEPSEEK_API_KEY` | — | LLM API key (any OpenAI-compatible endpoint) |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | LLM base URL |
+| `DEEPSEEK_MODEL` | `deepseek-chat` | LLM model |
+| `DEEPSEEK_REASONER_MODEL` | `deepseek-reasoner` | Reasoning model |
+| `AI_RULE_GENERATION_ENABLED` | `true` | Let the LLM generate genre-normalisation rules |
+| `MAX_AI_REQUESTS_PER_DAY` | `10` | Daily LLM request budget |
+| `AUDIOMUSE_URL` | — | e.g. `http://audiomuse-ai-flask-app:8000` |
+| `AUDIOMUSE_API_TOKEN` | — | AudioMuse API token (see its `app_config.API_TOKEN`) |
+| `SCAN_MODE` | `lenient` | `strict` or `lenient` genre matching |
+| `MAX_GENRES` | `3` | Max genre tags per track |
+| `SCHEDULE_HOURS` | `8` | Background scan interval |
+| `FLASK_ENV` | `development` | `production` in deployments |
 
-See `.env.example` for all available options.
+More knobs live in `config.py`.
 
-## Usage
+## Repository layout
 
-### Web Interface
-- **Dashboard**: Overview of tagging status and statistics
-- **Browser**: Navigate your music library by artist/album/track
-- **Manual Tagging**: Apply custom genres to specific albums
-- **Genre Management**: Edit the master genre list and normalization rules
-- **Now Playing**: View what's currently playing in Navidrome
-
-### API Endpoints
-Taggy provides a REST API for programmatic access:
-- `GET /api/status` - System status and job information
-- `GET /api/untagged` - List albums without genre tags
-- `POST /api/run_now` - Trigger immediate tagging job
-- `GET /api/browse` - Browse music library
-- `POST /api/retag` - Retag specific albums or artists
-
-## Development
-
-### Local Setup
-```bash
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run development server
-python app.py
-```
-
-### Project Structure
-- `app.py` - Flask web application and API endpoints
-- `tagger.py` - Core tagging logic and API integrations
-- `config.py` - Configuration management
-- `templates/` - HTML templates for web UI
-- `static/` - CSS, JavaScript, and static assets
-- `data/` - Persistent data (genre lists, cache, logs)
-
-## API Requirements
-
-### Last.fm
-- Free API key from [Last.fm](https://www.last.fm/api/account/create)
-- Used for genre/tag lookups
-
-### MusicBrainz
-- **User Agent registration required** at [MusicBrainz](https://musicbrainz.org/doc/XML_Web_Service/Rate_Limiting#User-Agent)
-- Format: `ProjectName/Version (contact_email)`
-- Used for release and artist tag lookups
-- Respects rate limiting (1 request per second)
-
-### Navidrome (Optional)
-- Subsonic API compatible server
-- Used for now playing info and cover art
-
-## Integration with Navidrome
-
-Taggy integrates with Navidrome through the Subsonic API:
-- Fetches now playing information
-- Retrieves cover art
-- Uses the same music library path
-
-Ensure your Navidrome instance is accessible and credentials are correctly configured in the environment variables.
+    app.py, wsgi.py       entry points
+    config.py             all settings (env)
+    services/             tagger, mood analysis, AudioMuse client, Navidrome client, AI helpers
+    routes/               Flask blueprints (genres, moods, suggestions, browser)
+    templates/ static/    UI
+    genre_list_seed.txt   canonical genre vocabulary (seed)
+    .github/workflows/    CI -> ghcr.io/lucasnasc2/taggy
 
 ## Notes
 
-- The tool is designed to work with music files in standard formats (MP3, FLAC, OGG, Opus, M4A)
-- Genre tagging relies on external APIs; ensure you have a stable internet connection
-- Large libraries may take significant time for initial tagging
-- Always back up your music library before making bulk changes
-- **MusicBrainz requires proper User Agent identification** - register your project to avoid rate limiting issues
-
-## License
-
-[License information to be added]
-
----
-
-*This project is under active development. Features and configuration options may change.*
+- **AudioMuse-AI API used**: `/external/search` (by title/artist) and `/external/get_score?id=<navidrome track id>`.
+- **Mood taxonomy**: Geneva Emotional Music Scale (GEMS-9).
+- **Files are modified**: Taggy writes `genre` and `mood` tags into the audio files themselves (mutagen). Back up your library, or test on a copy first.
+- The sonic cache version is stored in the `.json` (currently `2.0`); a version bump invalidates old caches.
